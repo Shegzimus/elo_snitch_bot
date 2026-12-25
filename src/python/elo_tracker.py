@@ -1,8 +1,9 @@
 import os
-import pandas as pd
 from datetime import datetime
 import json
 from typing import Tuple, Dict, List
+
+from sqlalchemy import text
 
 import config
 from logger_config import setup_logger
@@ -17,6 +18,9 @@ QUEUE_TYPES = {
     "RANKED_SOLO_5x5": "Solo/Duo Queue",
     "RANKED_FLEX_SR": "Flex Queue"
 }
+
+# How far back !elocheck and !topelo look.
+COMPARISON_HOURS: int = 24
 
 def format_tier_rank(tier: str, rank: str)-> str:
     return f"{tier} {rank}" if rank else tier
@@ -235,51 +239,66 @@ def calculate_elo_change(
         "total_change": " - ".join(change_parts)
     }
 
-def fetch_players(db_connection: object)-> pd.DataFrame:
+def fetch_players(db_connection: object)-> List[Dict[str, any]]:
     with db_connection.connect() as connection:
-        df = pd.read_sql("""
+        rows = connection.execute(text("""
             SELECT summ_id, puuid
             FROM public.players
             WHERE puuid IS NOT NULL
-        """, connection)
-        return df
+        """)).mappings()
+        return [dict(row) for row in rows]
 
-def fetch_previous_elo(db_connection: object)-> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], List[dict], List[dict]]:
+    """Each player's latest scan, and the scan to compare it against.
+
+    The baseline is the newest scan at least COMPARISON_HOURS older than the
+    latest one, so the report covers the same period however often the pipeline
+    runs. After a gap in scanning that is simply the last scan before the gap. A
+    player without a scan that old has no baseline yet and is not reported.
+
+    The selection happens in SQL because elo_history grows without limit and
+    this runs hourly; at most two rows per player per queue leave the database.
+    """
+    query = text("""
+        WITH latest AS (
+            SELECT DISTINCT ON (player_key, queue_type) *
+            FROM public.elo_history
+            ORDER BY player_key, queue_type, timestamp DESC
+        ),
+        baseline AS (
+            SELECT DISTINCT ON (eh.player_key, eh.queue_type) eh.*
+            FROM public.elo_history eh
+            JOIN latest l
+              ON l.player_key = eh.player_key AND l.queue_type = eh.queue_type
+            WHERE eh.timestamp <= l.timestamp - make_interval(hours => :hours)
+            ORDER BY eh.player_key, eh.queue_type, eh.timestamp DESC
+        ),
+        scans AS (
+            SELECT 'current' AS scan, player_key, queue_type, tier, rank, league_points FROM latest
+            UNION ALL
+            SELECT 'previous', player_key, queue_type, tier, rank, league_points FROM baseline
+        )
+        SELECT s.scan, p.summ_id, s.queue_type, s.tier, s.rank, s.league_points
+        FROM scans s
+        JOIN public.players p ON s.player_key = p.id
+    """)
     with db_connection.connect() as connection:
-        # Fetch the last two scans from elo_history
-        query = """
-        SELECT
-            p.summ_id,
-            eh.queue_type,
-            eh.tier,
-            eh.rank,
-            eh.league_points,
-            eh.wins,
-            eh.losses,
-            eh.timestamp,
-            ROW_NUMBER() OVER (PARTITION BY eh.player_key, eh.queue_type ORDER BY eh.timestamp DESC) as scan_number
-        FROM public.elo_history eh
-        JOIN public.players p ON eh.player_key = p.id
-        """
-        
-        df = pd.read_sql(query, connection)
-        
-        # Separate into current and previous scans
-        current_df = df[df['scan_number'] == 1]
-        previous_df = df[df['scan_number'] == 2]
-        
-        # Separate by queue type
-        current_solo: pd.DataFrame = current_df[current_df['queue_type'] == 'RANKED_SOLO_5x5']
-        current_flex: pd.DataFrame = current_df[current_df['queue_type'] == 'RANKED_FLEX_SR']
-        previous_solo: pd.DataFrame = previous_df[previous_df['queue_type'] == 'RANKED_SOLO_5x5']
-        previous_flex: pd.DataFrame = previous_df[previous_df['queue_type'] == 'RANKED_FLEX_SR']
-        
-        return current_solo, current_flex, previous_solo, previous_flex
+        rows = [dict(row) for row in connection.execute(query, {"hours": COMPARISON_HOURS}).mappings()]
+
+    def select(scan: str, queue_type: str)-> List[dict]:
+        return [r for r in rows if r['scan'] == scan and r['queue_type'] == queue_type]
+
+    return (
+        select('current', 'RANKED_SOLO_5x5'),
+        select('current', 'RANKED_FLEX_SR'),
+        select('previous', 'RANKED_SOLO_5x5'),
+        select('previous', 'RANKED_FLEX_SR'),
+    )
 
 def process_queue_changes(
     summ_id: str,
-    current_df: pd.DataFrame,
-    previous_df: pd.DataFrame,
+    current_rows: List[dict],
+    previous_rows: List[dict],
     queue_name: str
 ) -> List[Dict[str, any]]:
     """
@@ -287,27 +306,17 @@ def process_queue_changes(
     
     Args:
         summ_id: Summoner ID to process
-        current_df: Current scan data for the queue
-        previous_df: Previous scan data for the queue
+        current_rows: Current scan rows for the queue
+        previous_rows: Baseline scan rows for the queue
         queue_name: Display name for the queue (e.g., "Solo/Duo Queue")
         
     Returns:
         List containing change data if there are changes, empty list otherwise
     """
-    if current_df.empty:
+    current_row = next((row for row in current_rows if row['summ_id'] == summ_id), None)
+    previous_row = next((row for row in previous_rows if row['summ_id'] == summ_id), None)
+    if current_row is None or previous_row is None:
         return []
-    
-    current_data = current_df[current_df['summ_id'] == summ_id]
-    if current_data.empty:
-        return []
-    
-    previous_data = previous_df[previous_df['summ_id'] == summ_id]
-    if previous_data.empty:
-        return []
-    
-    # Extract current and previous values
-    current_row = current_data.iloc[0]
-    previous_row = previous_data.iloc[0]
     
     change_info = calculate_elo_change(
         old_tier=previous_row['tier'],
@@ -339,17 +348,17 @@ def process_queue_changes(
 
 # -----------------------------
 
-def get_queue_data() -> Tuple[pd.DataFrame, Dict[str, Tuple[pd.DataFrame, pd.DataFrame]]]:
+def get_queue_data() -> Tuple[List[dict], Dict[str, Tuple[List[dict], List[dict]]]]:
     """
     Fetch and organize queue data for processing.
     
     Returns:
-        Tuple of (puuid_df, queue_data_dict) where queue_data_dict contains
-        current and previous dataframes for each queue type
+        Tuple of (players, queue_data_dict) where queue_data_dict contains
+        current and previous rows for each queue type
     """
-    puuid_df = fetch_players(engine)
-    if puuid_df.empty:
-        return puuid_df, {}
+    players = fetch_players(engine)
+    if not players:
+        return players, {}
     
     current_solo, current_flex, previous_solo, previous_flex = fetch_previous_elo(engine)
     
@@ -358,7 +367,7 @@ def get_queue_data() -> Tuple[pd.DataFrame, Dict[str, Tuple[pd.DataFrame, pd.Dat
         "Flex Queue": (current_flex, previous_flex)
     }
     
-    return puuid_df, queue_data
+    return players, queue_data
 
 
 
@@ -372,9 +381,9 @@ def track_elo_changes() -> List[Dict[str, any]]:
         List of dictionaries containing change information for summoners with changes
     """
     logger.info("Starting ELO change tracking")
-    puuid_df, queue_data = get_queue_data()
+    players, queue_data = get_queue_data()
     
-    if puuid_df.empty:
+    if not players:
         logger.warning("No PUUID data found")
         return []
     
@@ -384,11 +393,11 @@ def track_elo_changes() -> List[Dict[str, any]]:
     
     all_changes = []
     
-    for _, row in puuid_df.iterrows():
+    for row in players:
         summ_id = row['summ_id']
         
-        for queue_name, (current_df, previous_df) in queue_data.items():
-            changes = process_queue_changes(summ_id, current_df, previous_df, queue_name)
+        for queue_name, (current_rows, previous_rows) in queue_data.items():
+            changes = process_queue_changes(summ_id, current_rows, previous_rows, queue_name)
             all_changes.extend(changes)
     
     logger.info(f"Found {len(all_changes)} ELO changes")
@@ -439,9 +448,7 @@ def fetch_winrate()-> Tuple[List[Dict[str, any]], List[Dict[str, any]]]:
         FROM filtered_scans
         ORDER BY win_rate DESC;
         """
-        df: pd.DataFrame = pd.read_sql(query, connection)
-
-        for _, row in df.iterrows():
+        for row in connection.execute(text(query)).mappings():
             if row['queue_type'] == 'RANKED_SOLO_5x5':
                 wr_solo.append({
                 "summ_id": str(row['summ_id']),
@@ -574,38 +581,37 @@ def main()->None:
     changes = track_elo_changes()
 
     wr_solo, wr_flex = fetch_winrate()
-    
-    if changes:
-        logger.info("Processing ELO changes for output")
-        # Format message for WhatsApp bot
-        message = format_elo_changes_message(changes)
-        
-        python_changes = convert_to_python_types(changes)
-        
-        top_changes = get_top_changes(changes, 5)
-        python_top_changes = convert_to_python_types(top_changes, is_top_changes=True)
-        
-        date_str, timestamp = get_current_date_time()
-    
-        data_dir, daily_dir = create_daily_directory("elo_changes")
-        latest_path = os.path.join(data_dir, "latest.json")
-        
-        # Save message to file in daily directory
-        filename = f"elo_changes_{timestamp}.json"
-        file_path = os.path.join(daily_dir, filename)
-        
-        try:
-            write_snapshot(file_path, latest_path, {
-                "message": message,
-                "timestamp": timestamp,
-                "changes": python_changes,
-                "top_changes": python_top_changes
-            })
-            logger.info(f"ELO changes saved to {file_path} and mirrored to latest.json")
-        except Exception as e:
-            logger.error(f"Failed to save ELO changes data: {e}", exc_info=True)
-    else:
-        logger.info("No ELO changes detected")
+
+    # Written even when nobody moved: otherwise latest.json keeps showing changes
+    # that have since fallen out of the comparison window.
+    logger.info("Processing ELO changes for output")
+    # Format message for WhatsApp bot
+    message = format_elo_changes_message(changes)
+
+    python_changes = convert_to_python_types(changes)
+
+    top_changes = get_top_changes(changes, 5)
+    python_top_changes = convert_to_python_types(top_changes, is_top_changes=True)
+
+    date_str, timestamp = get_current_date_time()
+
+    data_dir, daily_dir = create_daily_directory("elo_changes")
+    latest_path = os.path.join(data_dir, "latest.json")
+
+    # Save message to file in daily directory
+    filename = f"elo_changes_{timestamp}.json"
+    file_path = os.path.join(daily_dir, filename)
+
+    try:
+        write_snapshot(file_path, latest_path, {
+            "message": message,
+            "timestamp": timestamp,
+            "changes": python_changes,
+            "top_changes": python_top_changes
+        })
+        logger.info(f"ELO changes saved to {file_path} and mirrored to latest.json")
+    except Exception as e:
+        logger.error(f"Failed to save ELO changes data: {e}", exc_info=True)
 
     if wr_solo:
         logger.info("Processing solo/duo winrate data")

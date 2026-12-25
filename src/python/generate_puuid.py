@@ -1,7 +1,6 @@
 import time
-from typing import Optional
+from typing import List, Optional
 
-import pandas as pd
 import requests
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -14,7 +13,7 @@ logger = setup_logger(__name__, 'generate_puuid.log')
 engine = config.get_engine()
 
 
-def fetch_players_without_puuid() -> pd.DataFrame:
+def fetch_players_without_puuid() -> List[dict]:
     """Players registered via the form that still need a puuid resolved."""
     query = """
     SELECT id, summ_id, player_tag
@@ -23,7 +22,7 @@ def fetch_players_without_puuid() -> pd.DataFrame:
     ORDER BY id
     """
     with engine.connect() as connection:
-        return pd.read_sql(query, connection, index_col='id')
+        return [dict(row) for row in connection.execute(text(query)).mappings()]
 
 
 def set_puuid(player_key: int, puuid: str) -> None:
@@ -61,15 +60,16 @@ def get_puuid_from_riot(summoner_name: str, tag: str) -> Optional[str]:
 
 def process_players() -> int:
     """Resolve and persist puuids for everyone missing one. Returns the count updated."""
-    df = fetch_players_without_puuid()
-    if df.empty:
+    players = fetch_players_without_puuid()
+    if not players:
         logger.info("All players already have a puuid")
         return 0
 
-    logger.info(f"Resolving puuids for {len(df)} players")
+    logger.info(f"Resolving puuids for {len(players)} players")
     updated_count = 0
 
-    for player_key, row in df.iterrows():
+    for row in players:
+        player_key = row['id']
         riot_id = f"{row['summ_id']}#{row['player_tag']}"
         puuid = get_puuid_from_riot(row['summ_id'], row['player_tag'])
 

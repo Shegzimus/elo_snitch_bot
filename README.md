@@ -73,6 +73,7 @@ elo_snitch_bot/
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
+│       ├── whatsapp.js        # Message text and reconnect rules (pure, tested)
 │       ├── format.js          # Report formatting (pure, tested)
 │       └── data.js            # Reads the pipeline's latest.json
 ├── .env                  # Environment variables (repo root, for docker-compose)
@@ -128,10 +129,10 @@ npm start
 
 On first run the terminal prints a QR code. Open WhatsApp on your phone →
 **Settings → Linked devices → Link a device** → scan it. The session is saved to
-`src/js/.wwebjs_auth/`, so later starts skip the QR entirely. Delete that
+`src/js/.wa_auth/`, so later starts skip the QR entirely. Delete that
 directory to force a re-pair.
 
-Once linked the bot prints `Listening in "<group name>"`. If instead it prints
+Once linked the bot prints `Confirmed group: "<group name>"`. If instead it prints
 that no group matches `WHATSAPP_GROUP_ID`, it lists every group it can see with
 their IDs — copy the right one into `config/.env`.
 
@@ -143,8 +144,8 @@ in direct messages.
 
 | Command | Reports |
 |---|---|
-| `!elocheck` | Every tracked player's ELO change, grouped by queue |
-| `!topelo` | The five largest ELO changes |
+| `!elocheck` | Every tracked player's ELO change over the last 24 hours, grouped by queue |
+| `!topelo` | The five largest ELO changes over the last 24 hours |
 | `!winrate` | Solo/duo win rates, most active players, and totals |
 | `!help` | The command list |
 
@@ -245,10 +246,10 @@ The machine cannot scale to zero. WhatsApp Web is an outbound websocket, so
 there is no inbound request for Fly to wake a stopped machine on; if it stops,
 the group loses the bot until you notice.
 
-**Roughly $3.35/mo** at the time of writing: ~$3.20 for an always-on
-`shared-cpu-1x` 512MB machine, $0.15 for a 1GB volume, $0 for Postgres on a free
-tier. Fly's plan minimum is higher than that, so it is likely what you actually
-pay. Check current prices before committing.
+**About $4.41/mo of usage** in Frankfurt as of December 2026: $4.26 for an
+always-on `shared-cpu-1x` 512MB machine and $0.15 for a 1GB volume, before tax.
+Fly's Free plan includes $5 of usage a month once a card is on file, which covers
+it. Postgres is $0 on Neon's free tier. Check current prices before committing.
 
 ### One-time setup
 
@@ -260,12 +261,12 @@ psql "$NEON_URL" -f sql/migrations/001_consolidate_players.sql
 psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 ```
 
-Then create the app and its volume. Pick a region near you -- `lhr` is the
-default in `fly.toml`:
+Then create the app and its volume. The volume must be in
+the same region as `primary_region` in `fly.toml`:
 
 ```bash
 fly launch --no-deploy --copy-config --name elo-snitch-bot
-fly volumes create snitch_data --size 1 --region lhr
+fly volumes create snitch_data --size 1 --region fra
 ```
 
 Secrets. The Google service-account JSON is base64-encoded because Fly secrets
@@ -365,6 +366,10 @@ The suite covers the ranked-ladder maths, which has no database or network
 dependency. `ladder_points` is verified **exhaustively** — every reachable rank
 from Iron IV 0 LP to Challenger is enumerated and asserted strictly increasing —
 rather than by sampled examples.
+
+`tests/test_history_queries.py` checks the SQL that picks which scans to compare. It
+is skipped unless `TEST_DATABASE_URL` points at a **throwaway** Postgres database:
+it drops and recreates the `players` and `elo_history` tables.
 
 ### Why ladder points exist
 

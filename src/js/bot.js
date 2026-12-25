@@ -2,10 +2,10 @@
  * ELO Snitch Bot -- WhatsApp client wiring.
  *
  * This file is the impure shell: environment, session, events, replies. All the
- * logic worth testing lives in format.js and commands.js.
+ * logic worth testing lives in format.js, commands.js and whatsapp.js.
  */
 
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const pino = require('pino');
 const qrcode = require('qrcode-terminal');
 const fsSync = require('fs');
 const dotenv = require('dotenv');
@@ -13,13 +13,17 @@ const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
 const { formatHelp, parseCommand } = require('./format');
+const {
+    isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets,
+} = require('./whatsapp');
 
 // Paths resolve from this file, not the CWD, so the bot can start from anywhere.
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const ENV_PATH = path.join(PROJECT_ROOT, 'config', '.env');
 
-// Stays next to this file so an existing logged-in session keeps working.
-const AUTH_DIR = path.join(__dirname, '.wwebjs_auth');
+// The linked-device credentials. Anyone holding these files can read and send as
+// the account, so the directory is ignored by both git and docker.
+const AUTH_DIR = path.join(__dirname, '.wa_auth');
 
 // Optional, because a container has no .env: Fly injects secrets as environment
 // variables. Missing configuration is caught by the check below, which is the
@@ -47,26 +51,13 @@ if (!fsSync.existsSync(AUTH_DIR)) {
 
 const limiter = createRateLimiter({ windowMs: 60000, max: 5 });
 
-const client = new Client({
-    authStrategy: new LocalAuth({ dataPath: AUTH_DIR }),
-    puppeteer: {
-        headless: true,
-        // Set in the container to Debian's chromium, so the image does not have
-        // to carry Puppeteer's own ~500MB download. Unset locally, where
-        // undefined means "use the browser Puppeteer installed".
-        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
-        args: [
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--disable-accelerated-2d-canvas',
-            '--no-first-run',
-            '--disable-gpu',
-        ],
-    },
-});
+// Baileys logs protocol chatter at info; its errors are still worth seeing.
+const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'error' });
 
-client.on('qr', (qr) => {
+let reconnectAttempts = 0;
+let announced = false;
+
+function showQr(qr) {
     console.log('Scan this QR code with WhatsApp on your phone:');
     qrcode.generate(qr, { small: true });
     // Log streaming (`fly logs`) mangles the block characters often enough that
@@ -77,118 +68,141 @@ client.on('qr', (qr) => {
     if (process.env.LOG_QR_PAYLOAD === 'true') {
         console.log(`QR payload: ${qr}`);
     }
-});
-
-client.on('authenticated', () => console.log('Authenticated.'));
-client.on('auth_failure', (message) => console.error('Authentication failed:', message));
-client.on('loading_screen', (percent) => console.log(`Loading ${percent}%`));
-client.on('disconnected', (reason) => console.warn('Disconnected:', reason));
-// Page errors surface minified (a bare "r"), so connection state is the more
-// useful signal when the bot stops responding.
-client.on('change_state', (state) => console.log('State:', state));
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Find the configured group, waiting for the chat store to populate.
- *
- * 'ready' fires before WhatsApp Web has finished syncing -- the loading_screen
- * percentages continue arriving after it -- so getChats() throws a minified page
- * error if called immediately. Retry until the store answers.
- *
- * Returns the chat, or null if it never resolved. Never throws: this lookup is
- * diagnostics, and must not decide whether the bot runs.
- */
-async function findGroup({ attempts = 20, delayMs = 3000 } = {}) {
-    for (let attempt = 1; attempt <= attempts; attempt += 1) {
-        let chats;
-        try {
-            chats = await client.getChats();
-        } catch {
-            await sleep(delayMs); // Store not exposed yet.
-            continue;
-        }
-
-        if (chats.length === 0) {
-            await sleep(delayMs); // Exposed but not yet synced.
-            continue;
-        }
-
-        const target = chats.find((chat) => chat.id._serialized === GROUP_ID);
-        if (target) {
-            return target;
-        }
-
-        // Chats loaded and none matched: the ID is wrong, and retrying will not
-        // change that. Printing the alternatives is the fastest way to fix it.
-        console.error(`No group matches WHATSAPP_GROUP_ID (${GROUP_ID}). Available groups:`);
-        chats.filter((chat) => chat.isGroup)
-            .forEach((chat) => console.error(`  ${chat.id._serialized}  ${chat.name}`));
-        return null;
-    }
-
-    return null;
 }
 
-client.on('ready', async () => {
-    console.log('Client ready.');
-    // Commands are served from here regardless of the lookup below: the
-    // message_create handler filters on GROUP_ID and never needed the chat list.
-    console.log(`Listening for commands in ${GROUP_ID}`);
-
-    const target = await findGroup();
-    if (!target) {
-        console.warn('Could not confirm the group. Commands are still answered if the ID is correct.');
-        return;
+/**
+ * Check that the configured group exists, and list the alternatives if not --
+ * the fastest way to fix a wrong ID.
+ *
+ * Diagnostics only: commands are answered whether or not this succeeds.
+ */
+async function confirmGroup(sock) {
+    try {
+        const groups = await sock.groupFetchAllParticipating();
+        if (groups[GROUP_ID]) {
+            console.log(`Confirmed group: "${groups[GROUP_ID].subject}"`);
+            return;
+        }
+        console.error(`No group matches WHATSAPP_GROUP_ID (${GROUP_ID}). Available groups:`);
+        Object.values(groups).forEach((group) => console.error(`  ${group.id}  ${group.subject}`));
+    } catch (error) {
+        console.warn('Could not confirm the group:', error.message);
     }
+}
 
-    console.log(`Confirmed group: "${target.name}"`);
+async function onOpen(sock) {
+    reconnectAttempts = 0;
+    console.log(`Connected. Listening for commands in ${GROUP_ID}`);
+    await confirmGroup(sock);
 
-    if (ANNOUNCE_ON_START) {
+    // Once per process: this also runs after every reconnect.
+    if (ANNOUNCE_ON_START && !announced) {
+        announced = true;
         try {
-            await target.sendMessage(formatHelp());
+            await sock.sendMessage(GROUP_ID, { text: formatHelp() });
         } catch (error) {
             console.error('Could not send the startup announcement:', error.message);
         }
     }
-});
+}
+
+function onClose(error) {
+    const statusCode = error?.output?.statusCode;
+    reconnectAttempts += 1;
+    const delay = reconnectDelay(statusCode, reconnectAttempts);
+
+    if (delay === null) {
+        // These credentials can never connect again, so keeping them would fail
+        // on every restart. Empty the directory rather than removing it: in the
+        // container it is a symlink into the volume.
+        console.error('Logged out by WhatsApp. Clearing the session; restart to get a new QR code.');
+        for (const name of fsSync.readdirSync(AUTH_DIR)) {
+            fsSync.rmSync(path.join(AUTH_DIR, name), { recursive: true, force: true });
+        }
+        process.exit(1);
+    }
+
+    console.warn(`Disconnected (${statusCode ?? 'unknown'}: ${error?.message}). Reconnecting in ${delay / 1000}s.`);
+    setTimeout(() => connect().catch(fatal), delay);
+}
 
 /**
- * whatsapp-web.js emits 'message' only for *incoming* messages, so commands
- * typed from the linked account itself were never seen -- which is exactly how
- * you would test your own bot. 'message_create' covers both directions, so it is
- * the only listener; adding 'message' as well would double-handle every incoming
- * command.
+ * Answer a message if it is a command in the configured group. Commands typed
+ * from the linked account itself count too, which is how you test your own bot.
  */
-client.on('message_create', async (message) => {
-    // For messages sent by this account, the chat is the recipient.
-    const chatId = message.fromMe ? message.to : message.from;
-    if (chatId !== GROUP_ID) {
+async function handleMessage(sock, message) {
+    if (message.key.remoteJid !== GROUP_ID) {
         return;
     }
 
-    const command = parseCommand(message.body);
+    const command = parseCommand(messageText(message));
     if (!command) {
         return; // Ordinary conversation. Say nothing.
     }
 
-    const userId = message.author || message.from || 'unknown';
+    const userId = message.key.participant || (message.key.fromMe ? 'me' : 'unknown');
     if (!limiter.allow(userId)) {
         console.warn(`Rate limited: ${userId}`);
         return; // Silently, so a flood is not amplified into a reply per message.
     }
 
     console.log(`${command} from ${userId}`);
+    const reply = (text) => sock.sendMessage(GROUP_ID, { text }, { quoted: message });
     try {
-        const reply = await runCommand(command);
-        if (reply) {
-            await message.reply(reply);
+        const report = await runCommand(command);
+        if (report) {
+            await reply(report);
         }
     } catch (error) {
         console.error(`${command} failed:`, error);
-        await message.reply('Could not read the ELO data. Try again shortly.');
+        await reply('Could not read the ELO data. Try again shortly.');
     }
-});
+}
+
+/** Open a connection. A closed socket cannot be reused, so each retry calls this. */
+async function connect() {
+    const { default: makeWASocket, useMultiFileAuthState } = await import('baileys');
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+
+    const sock = makeWASocket({
+        auth: { creds: state.creds, keys: withoutMessageSecrets(state.keys) },
+        logger,
+        // Every other group's traffic would otherwise be decrypted for nothing.
+        shouldIgnoreJid: (jid) => isIgnoredChat(jid, GROUP_ID),
+        // The bot only answers new messages, so old chats are wasted memory.
+        syncFullHistory: false,
+        // Otherwise the phone stops getting notifications while the bot runs.
+        markOnlineOnConnect: false,
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+        if (qr) {
+            showQr(qr);
+        }
+        if (connection === 'open') {
+            onOpen(sock);
+        } else if (connection === 'close') {
+            onClose(lastDisconnect?.error);
+        }
+    });
+
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+        // 'append' is anything that is not live, including messages sent while
+        // the bot was offline. Answering those would spam the group on restart.
+        if (type !== 'notify') {
+            return;
+        }
+        messages.forEach((message) => handleMessage(sock, message)
+            .catch((error) => console.error('Could not send a reply:', error.message)));
+    });
+}
+
+function fatal(error) {
+    console.error('Failed to start the WhatsApp connection:', error);
+    process.exit(1);
+}
 
 process.on('unhandledRejection', (reason) => {
     console.error('Unhandled rejection:', reason);
@@ -201,7 +215,4 @@ process.on('uncaughtException', (error) => {
 });
 
 console.log('Starting ELO Snitch Bot...');
-client.initialize().catch((error) => {
-    console.error('Failed to initialise the client:', error);
-    process.exit(1);
-});
+connect().catch(fatal);

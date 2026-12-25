@@ -22,6 +22,8 @@ config/pgadmin.env
 # Cache directories
 .wwebjs_cache/
 .wwebjs_auth
+# Live WhatsApp credentials (src/js/bot.js)
+.wa_auth/
 # Chromium download, redirected here by .puppeteerrc.cjs
 .cache/
 

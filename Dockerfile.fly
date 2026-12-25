@@ -8,41 +8,34 @@
 # The plain Dockerfile at the repo root builds the pipeline alone, for local
 # compose use. This one is the deployable artifact.
 
-FROM node:20-bookworm-slim
-
-# chromium: whatsapp-web.js drives a real browser. Debian's build is used
-#   instead of Puppeteer's own download -- see PUPPETEER_SKIP_DOWNLOAD below.
-# fonts-liberation: with no font installed, WhatsApp Web renders blank boxes and
-#   the QR handshake fails in ways that look like a network problem.
-# tini: Chromium forks freely and Node does not reap orphans, so without an init
-#   the machine accumulates zombies until it runs out of PIDs.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        chromium \
-        fonts-liberation \
-        ca-certificates \
-        python3 \
-        python3-venv \
-        tini \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
-# Skipping the download saves ~500MB in the image and a slow layer on every
-# build; the executable path is what bot.js hands to puppeteer.launch().
-ENV PUPPETEER_SKIP_DOWNLOAD=1 \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
-
+# --- build: npm and pip stay behind in this stage ----------------------------
+FROM alpine:3.25 AS build
+RUN apk add --no-cache nodejs npm python3 py3-pip
 WORKDIR /app
 
-# A venv, not a bare pip install: bookworm's system Python is marked
-# externally-managed and refuses to install into itself.
-COPY config/requirements.project.txt /tmp/requirements.project.txt
-RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.project.txt
-ENV PATH="/opt/venv/bin:${PATH}"
-
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 
+# --only-binary: fail here if a package has no musl wheel, rather than pulling in
+# a compiler. Same Alpine release as below, so the Python versions match.
+COPY config/requirements.project.txt /tmp/requirements.project.txt
+RUN pip install --no-cache-dir --only-binary :all: --break-system-packages \
+        --target /opt/python -r /tmp/requirements.project.txt
+
+# --- runtime -----------------------------------------------------------------
+FROM alpine:3.25
+
+# tini: the entrypoint's pipeline loop leaves child processes that Node does not
+#   reap. tzdata: report timestamps are local time, set by TZ in fly.toml.
+RUN apk add --no-cache nodejs python3 tini tzdata
+
+ENV PYTHONPATH=/opt/python \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /opt/python /opt/python
+COPY package.json ./
 COPY src/ ./src/
 
 # The Fly volume mounts at /data. Both directories the code derives from
@@ -51,9 +44,9 @@ COPY src/ ./src/
 # needs to learn that Fly exists. entrypoint.sh creates the targets, because the
 # volume is empty on first boot.
 RUN ln -s /data/snapshots /app/data \
-    && ln -s /data/wwebjs_auth /app/src/js/.wwebjs_auth
+    && ln -s /data/wa_auth /app/src/js/.wa_auth
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
+ENTRYPOINT ["/sbin/tini", "--", "/entrypoint.sh"]
