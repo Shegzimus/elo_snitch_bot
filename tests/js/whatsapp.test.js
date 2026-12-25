@@ -5,7 +5,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { MAX_DELAY_MS, messageText, reconnectDelay } = require('../../src/js/whatsapp');
+const {
+    MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets,
+} = require('../../src/js/whatsapp');
 
 test('messageText reads plain, extended and disappearing messages', () => {
     assert.strictEqual(messageText({ message: { conversation: '!help' } }), '!help');
@@ -38,4 +40,19 @@ test('reconnectDelay backs off and is capped', () => {
 
 test('reconnectDelay does not fight another copy of the bot', () => {
     assert.strictEqual(reconnectDelay(440, 1), MAX_DELAY_MS);
+});
+
+test('withoutMessageSecrets drops only the secrets', async () => {
+    const written = [];
+    const keys = withoutMessageSecrets({ get: () => 'kept', set: async (data) => written.push(data) });
+    await keys.set({ 'message-secret': { a: 1 }, session: { b: 2 } });
+    assert.deepStrictEqual(written, [{ session: { b: 2 } }]);
+    assert.strictEqual(keys.get(), 'kept');
+});
+
+test('isIgnoredChat keeps the configured group and direct chats', () => {
+    assert.strictEqual(isIgnoredChat('1@g.us', '1@g.us'), false);
+    assert.strictEqual(isIgnoredChat('44@s.whatsapp.net', '1@g.us'), false);
+    assert.strictEqual(isIgnoredChat('44@lid', '1@g.us'), false);
+    ['2@g.us', 'status@broadcast', '3@newsletter'].forEach((jid) => assert.strictEqual(isIgnoredChat(jid, '1@g.us'), true));
 });

@@ -13,7 +13,9 @@ const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
 const { formatHelp, parseCommand } = require('./format');
-const { messageText, reconnectDelay } = require('./whatsapp');
+const {
+    isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets,
+} = require('./whatsapp');
 
 // Paths resolve from this file, not the CWD, so the bot can start from anywhere.
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
@@ -163,8 +165,10 @@ async function connect() {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
     const sock = makeWASocket({
-        auth: state,
+        auth: { creds: state.creds, keys: withoutMessageSecrets(state.keys) },
         logger,
+        // Every other group's traffic would otherwise be decrypted for nothing.
+        shouldIgnoreJid: (jid) => isIgnoredChat(jid, GROUP_ID),
         // The bot only answers new messages, so old chats are wasted memory.
         syncFullHistory: false,
         // Otherwise the phone stops getting notifications while the bot runs.

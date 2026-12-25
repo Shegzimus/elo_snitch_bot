@@ -44,4 +44,23 @@ function reconnectDelay(statusCode, attempt) {
     return Math.min(1000 * 2 ** attempt, MAX_DELAY_MS);
 }
 
-module.exports = { MAX_DELAY_MS, messageText, reconnectDelay };
+/**
+ * Wrap a Baileys key store so it does not keep per-message secrets.
+ *
+ * They decrypt poll votes, edits and reactions, none of which the bot reads, and
+ * each is a file: one linked account wrote over 24,000 in minutes, enough to use
+ * up the inodes of a 1GB volume while it still looks nearly empty.
+ */
+function withoutMessageSecrets(keys) {
+    return {
+        ...keys,
+        set: ({ 'message-secret': _dropped, ...rest }) => keys.set(rest),
+    };
+}
+
+/** Chats the bot never answers in. Direct chats stay: WhatsApp syncs through them. */
+function isIgnoredChat(jid, groupId) {
+    return jid !== groupId && /@(g\.us|broadcast|newsletter)$/.test(jid);
+}
+
+module.exports = { MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets };
