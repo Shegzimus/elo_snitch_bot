@@ -27,7 +27,7 @@ if [ "${RUN_PIPELINE:-true}" = "true" ]; then
     (
         while true; do
             echo "[pipeline] starting run"
-            if python -m src.python.run_pipeline; then
+            if python3 -m src.python.run_pipeline; then
                 echo "[pipeline] run complete"
             else
                 echo "[pipeline] run FAILED -- serving the previous snapshot" >&2

@@ -4,10 +4,7 @@ app = "elo-snitch-bot"
 # of small queries per run, and cross-region round trips add up.
 primary_region = "fra"
 
-# Chromium's peak during WhatsApp Web's initial sync runs well above the 512MB
-# the machine is allotted; swap absorbs it. Without this the machine OOM-loops
-# on first boot and never reaches the QR. Bumping memory to 1gb also fixes it,
-# at roughly +$2.50/mo.
+# A cushion for the hourly pipeline run landing on top of the bot's own peak.
 swap_size_mb = 512
 
 [build]
@@ -15,6 +12,8 @@ swap_size_mb = 512
 
 [env]
   PIPELINE_INTERVAL_SECONDS = "3600"
+  # Timestamps in reports are shown in this zone.
+  TZ = "Europe/Berlin"
 
 # Exactly one machine, enforced with `fly scale count 1` -- there is no fly.toml
 # key for it, and flyctl's HA default is 2.
@@ -29,6 +28,9 @@ swap_size_mb = 512
 # Deliberately no [http_service] block. The bot holds an outbound websocket to
 # WhatsApp and serves no HTTP, so there is nothing to route to -- and nothing
 # for autostop to wake the machine on. It has to stay up.
+#
+# 512MB because the bot peaked at 323MB just after pairing, then settled near
+# 150MB. The pipeline adds about 60MB while it runs.
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"

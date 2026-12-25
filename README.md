@@ -246,10 +246,10 @@ The machine cannot scale to zero. WhatsApp Web is an outbound websocket, so
 there is no inbound request for Fly to wake a stopped machine on; if it stops,
 the group loses the bot until you notice.
 
-**Roughly $3.35/mo** at the time of writing: ~$3.20 for an always-on
-`shared-cpu-1x` 512MB machine, $0.15 for a 1GB volume, $0 for Postgres on a free
-tier. Fly's plan minimum is higher than that, so it is likely what you actually
-pay. Check current prices before committing.
+**About $4.41/mo of usage** in Frankfurt as of December 2026: $4.26 for an
+always-on `shared-cpu-1x` 512MB machine and $0.15 for a 1GB volume, before tax.
+Fly's Free plan includes $5 of usage a month once a card is on file, which covers
+it. Postgres is $0 on Neon's free tier. Check current prices before committing.
 
 ### One-time setup
 
@@ -261,12 +261,12 @@ psql "$NEON_URL" -f sql/migrations/001_consolidate_players.sql
 psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 ```
 
-Then create the app and its volume. Pick a region near you -- `lhr` is the
-default in `fly.toml`:
+Then create the app and its volume. The volume must be in
+the same region as `primary_region` in `fly.toml`:
 
 ```bash
 fly launch --no-deploy --copy-config --name elo-snitch-bot
-fly volumes create snitch_data --size 1 --region lhr
+fly volumes create snitch_data --size 1 --region fra
 ```
 
 Secrets. The Google service-account JSON is base64-encoded because Fly secrets
