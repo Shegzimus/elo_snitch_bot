@@ -78,7 +78,8 @@ def elo_check() -> List[dict]:
     """Fetch current ranked standings for every player with a puuid.
 
     Returns one row per player per queue they are ranked in. Players who are
-    unranked in a queue simply produce no row for it.
+    unranked in a queue simply produce no row for it. Raises if no player could
+    be fetched at all.
     """
     players = fetch_players()
     if not players:
@@ -87,6 +88,7 @@ def elo_check() -> List[dict]:
     session = create_session_with_retries()
     scanned_at = datetime.now()
     rows: List[dict] = []
+    failed = 0
 
     total = len(players)
     for position, player in enumerate(players, start=1):
@@ -102,6 +104,7 @@ def elo_check() -> List[dict]:
             entries = None
 
         if entries is None:
+            failed += 1
             continue
 
         for queue_type in QUEUE_TYPES:
@@ -121,6 +124,11 @@ def elo_check() -> List[dict]:
 
         # Riot allows 20 req/s on a dev key; 0.1s keeps us well inside that.
         time.sleep(0.1)
+
+    # Usually an expired key. Failing here stops the pipeline before elo_tracker
+    # can stamp old ranks with the current time and report them as fresh.
+    if failed == total:
+        raise RuntimeError(f"All {total} Riot requests failed; check RIOT_API_KEY")
 
     return rows
 
