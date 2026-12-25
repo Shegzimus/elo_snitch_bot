@@ -2,3 +2,6 @@
 #   pip install -r config/requirements.dev.txt
 
 pytest>=8.0
+
+# Only src/python/mastery.py uses it, which is not part of the pipeline.
+pandas

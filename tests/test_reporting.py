@@ -1,6 +1,5 @@
 """Ranking and message assembly: get_top_changes, process_queue_changes, formatters."""
 
-import pandas as pd
 import pytest
 
 from elo_tracker import (
@@ -76,9 +75,9 @@ def test_absolute_change_is_the_magnitude():
 # --- process_queue_changes ---------------------------------------------------
 
 def frame(summ_id, tier, rank, lp):
-    return pd.DataFrame([{
+    return [{
         "summ_id": summ_id, "tier": tier, "rank": rank, "league_points": lp,
-    }])
+    }]
 
 
 def test_unchanged_players_are_omitted():
@@ -104,14 +103,11 @@ def test_promotion_is_reported_with_a_positive_delta():
 
 def test_missing_previous_scan_yields_nothing():
     current = frame("newbie", "GOLD", "I", 50)
-    previous = pd.DataFrame(columns=["summ_id", "tier", "rank", "league_points"])
-
-    assert process_queue_changes("newbie", current, previous, "Solo/Duo Queue") == []
+    assert process_queue_changes("newbie", current, [], "Solo/Duo Queue") == []
 
 
-def test_empty_current_frame_yields_nothing():
-    empty = pd.DataFrame(columns=["summ_id", "tier", "rank", "league_points"])
-    assert process_queue_changes("ghost", empty, empty, "Solo/Duo Queue") == []
+def test_empty_current_scan_yields_nothing():
+    assert process_queue_changes("ghost", [], [], "Solo/Duo Queue") == []
 
 
 def test_player_absent_from_current_scan_yields_nothing():
@@ -174,7 +170,7 @@ def test_convert_to_python_types_produces_json_safe_scalars():
 
     rows = [{
         "summ_id": "p", "queue": "Solo/Duo Queue", "tier": "GOLD II",
-        "lp": pd.array([50])[0], "lp_change": pd.array([6])[0], "change": "+6 LP",
+        "lp": 50, "lp_change": 6, "change": "+6 LP",
     }]
 
     converted = convert_to_python_types(rows)

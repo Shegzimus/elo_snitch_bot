@@ -143,8 +143,8 @@ in direct messages.
 
 | Command | Reports |
 |---|---|
-| `!elocheck` | Every tracked player's ELO change, grouped by queue |
-| `!topelo` | The five largest ELO changes |
+| `!elocheck` | Every tracked player's ELO change over the last 24 hours, grouped by queue |
+| `!topelo` | The five largest ELO changes over the last 24 hours |
 | `!winrate` | Solo/duo win rates, most active players, and totals |
 | `!help` | The command list |
 
@@ -365,6 +365,10 @@ The suite covers the ranked-ladder maths, which has no database or network
 dependency. `ladder_points` is verified **exhaustively** — every reachable rank
 from Iron IV 0 LP to Challenger is enumerated and asserted strictly increasing —
 rather than by sampled examples.
+
+`tests/test_history_queries.py` checks the SQL that picks which scans to compare. It
+is skipped unless `TEST_DATABASE_URL` points at a **throwaway** Postgres database:
+it drops and recreates the `players` and `elo_history` tables.
 
 ### Why ladder points exist
 

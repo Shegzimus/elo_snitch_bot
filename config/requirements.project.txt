@@ -3,17 +3,14 @@
 # Add dependencies here, not in the root requirements.txt (which is local-dev only).
 
 # HTTP + config
-requests
-python-dotenv
-
-# Data handling
-pandas
+requests>=2.32,<3
+python-dotenv>=1.0,<2
 
 # Database
-SQLAlchemy
-psycopg2-binary
+# Below 2.1 on purpose: 2.1 resolves postgresql:// URLs to psycopg (v3), which is
+# not installed, so every pipeline stage fails at import.
+SQLAlchemy>=2.0,<2.1
+psycopg2-binary>=2.9,<3
 
 # Google Sheets (fetch_google_forms_data.py)
-google-api-python-client
-google-auth
-google-auth-httplib2
+google-auth>=2.40,<3

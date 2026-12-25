@@ -1,8 +1,10 @@
 import unicodedata
+from datetime import datetime
+from typing import List, Optional
+from urllib.parse import quote
 
-import pandas as pd
+from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
-from googleapiclient.discovery import build
 from sqlalchemy import text
 
 import config
@@ -11,6 +13,14 @@ from logger_config import setup_logger
 logger = setup_logger(__name__, 'fetch_google_forms_data.log')
 
 engine = config.get_engine()  # requires the Postgres container to be running
+
+# Our field name -> the form question, exactly as it appears in the header row.
+SHEET_COLUMNS = {
+    'registered_at': 'Timestamp',
+    'player_tag': 'Tag line (e.g #EUW) ',
+    'summ_id': 'Summoner ID (case sensitive)',
+    'region': 'Region',
+}
 
 
 def test_network_connectivity() -> None:
@@ -71,8 +81,41 @@ def normalize_riot_component(value) -> str:
     return value.replace('#', '').strip()
 
 
-def fetch_google_sheet_data(range_name: str = None) -> pd.DataFrame:
-    """Read form responses from the Google Sheet into a normalised DataFrame."""
+def parse_timestamp(value: str) -> Optional[datetime]:
+    """Google Forms writes US-style M/D/YYYY H:MM:SS. None if it is anything else."""
+    try:
+        return datetime.strptime(value, '%m/%d/%Y %H:%M:%S')
+    except ValueError:
+        return None
+
+
+def parse_responses(values: List[list]) -> List[dict]:
+    """Turn raw sheet rows (header first) into player records, oldest first."""
+    if not values:
+        return []
+
+    header = values[0]
+    columns = {field: header.index(title) for field, title in SHEET_COLUMNS.items()}
+
+    records = []
+    for row in values[1:]:
+        # The Sheets API omits trailing empty cells, so rows vary in length.
+        row = row + [''] * (len(header) - len(row))
+        record = {
+            'summ_id': normalize_riot_component(row[columns['summ_id']]),
+            'player_tag': normalize_riot_component(row[columns['player_tag']]),
+            'region': row[columns['region']] or None,
+            'registered_at': parse_timestamp(row[columns['registered_at']]),
+        }
+        # Drop submissions we cannot build a Riot ID from.
+        if record['summ_id'] and record['player_tag']:
+            records.append(record)
+
+    return sorted(records, key=lambda r: r['registered_at'] or datetime.max)
+
+
+def fetch_google_sheet_data(range_name: str = None) -> List[dict]:
+    """Read form responses from the Google Sheet as normalised player records."""
     range_name = range_name or config.GOOGLE_SHEET_RANGE
     sheet_id = config.google_sheet_id()
     credentials_path = config.GOOGLE_CREDENTIALS_PATH
@@ -92,43 +135,24 @@ def fetch_google_sheet_data(range_name: str = None) -> pd.DataFrame:
         str(credentials_path),
         scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'],
     )
-    service = build('sheets', 'v4', credentials=creds,
-                    cache_discovery=False, static_discovery=False)
-
-    result = service.spreadsheets().values().get(
-        spreadsheetId=sheet_id, range=range_name
-    ).execute()
-    values = result.get('values', [])
-
-    if not values:
-        return pd.DataFrame()
-
-    df = pd.DataFrame(values[1:], columns=values[0])
-    df.rename(columns={
-        'Timestamp': 'registered_at',
-        "Tag line (e.g #EUW) ": "player_tag",
-        "Summoner ID (case sensitive)": "summ_id",
-        "Region": "region",
-    }, inplace=True)
-
-    df['registered_at'] = pd.to_datetime(df['registered_at'], errors='coerce')
-    df['summ_id'] = df['summ_id'].map(normalize_riot_component)
-    df['player_tag'] = df['player_tag'].map(normalize_riot_component)
-
-    # Drop submissions we cannot build a Riot ID from.
-    df = df[df['summ_id'] != '']
-    df = df[df['player_tag'] != '']
-
-    return df.sort_values('registered_at')
+    # One GET, so the REST endpoint is called directly: google-api-python-client
+    # adds over 100MB to the image for it.
+    response = AuthorizedSession(creds).get(
+        f"https://sheets.googleapis.com/v4/spreadsheets/{quote(sheet_id, safe='')}"
+        f"/values/{quote(range_name, safe='')}",
+        timeout=30,
+    )
+    response.raise_for_status()
+    return parse_responses(response.json().get('values', []))
 
 
-def upsert_players(df: pd.DataFrame) -> int:
+def upsert_players(records: List[dict]) -> int:
     """Insert any player not already registered. Returns the number added.
 
     Keyed on the Riot ID rather than sheet position, so re-ordering or deleting
     rows in the sheet can no longer reassign a player's ELO history.
     """
-    if df.empty:
+    if not records:
         logger.info("No form responses to load")
         return 0
 
@@ -137,11 +161,6 @@ def upsert_players(df: pd.DataFrame) -> int:
         VALUES (:summ_id, :player_tag, :region, :registered_at)
         ON CONFLICT (lower(summ_id), lower(player_tag)) DO NOTHING
     """)
-
-    records = df[['summ_id', 'player_tag', 'region', 'registered_at']].to_dict('records')
-    for record in records:
-        if pd.isna(record['registered_at']):
-            record['registered_at'] = None
 
     with engine.begin() as connection:
         result = connection.execute(statement, records)
@@ -153,13 +172,13 @@ def upsert_players(df: pd.DataFrame) -> int:
 
 def main():
     logger.info("Starting Google Forms data fetch process")
-    df = fetch_google_sheet_data()
-    if df.empty:
+    records = fetch_google_sheet_data()
+    if not records:
         logger.warning("No data was fetched from Google Sheets")
         return
 
-    logger.info(f"Fetched {len(df)} valid entries from Google Sheets")
-    upsert_players(df)
+    logger.info(f"Fetched {len(records)} valid entries from Google Sheets")
+    upsert_players(records)
     logger.info("Google Forms data fetch process completed")
 
 

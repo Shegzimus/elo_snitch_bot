@@ -1,9 +1,11 @@
 import time
+from collections import Counter
+from datetime import datetime
 from typing import List, Optional
 
-import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
+from sqlalchemy import text
 from urllib3.util.retry import Retry
 
 import config
@@ -31,26 +33,23 @@ def create_session_with_retries() -> requests.Session:
     return session
 
 
-def fetch_players(db_connection=engine) -> pd.DataFrame:
+def fetch_players(db_connection=engine) -> List[dict]:
     """Players that have a resolved puuid. Anyone without one is skipped --
     generate_puuid.py is responsible for filling those in."""
     logger.info("Fetching players from database")
     with db_connection.connect() as connection:
-        df: pd.DataFrame = pd.read_sql(
-            """
+        rows = connection.execute(text("""
             SELECT id, summ_id, puuid
             FROM public.players
             WHERE puuid IS NOT NULL
             ORDER BY id
-            """,
-            connection,
-            index_col='id',
-        )
-    if df.empty:
+        """)).mappings()
+        players = [dict(row) for row in rows]
+    if not players:
         logger.warning("No players with a puuid found")
     else:
-        logger.info(f"Fetched {len(df)} players with puuids")
-    return df
+        logger.info(f"Fetched {len(players)} players with puuids")
+    return players
 
 
 def fetch_entries(session: requests.Session, puuid: str) -> Optional[list]:
@@ -81,16 +80,16 @@ def elo_check() -> List[dict]:
     Returns one row per player per queue they are ranked in. Players who are
     unranked in a queue simply produce no row for it.
     """
-    players_df = fetch_players()
-    if players_df.empty:
+    players = fetch_players()
+    if not players:
         return []
 
     session = create_session_with_retries()
-    scanned_at = pd.Timestamp.now()
+    scanned_at = datetime.now()
     rows: List[dict] = []
 
-    total = len(players_df)
-    for position, (player_key, player) in enumerate(players_df.iterrows(), start=1):
+    total = len(players)
+    for position, player in enumerate(players, start=1):
         logger.info(f"Processing {player['summ_id']} ({position}/{total})")
 
         try:
@@ -111,7 +110,7 @@ def elo_check() -> List[dict]:
                 continue
             rows.append({
                 "timestamp": scanned_at,
-                "player_key": player_key,
+                "player_key": player["id"],
                 "queue_type": queue_type,
                 "tier": entry["tier"],
                 "rank": entry.get("rank"),
@@ -126,6 +125,18 @@ def elo_check() -> List[dict]:
     return rows
 
 
+def save_scan(rows: List[dict], db_connection=engine) -> None:
+    """Append one scan to elo_history, all rows or none."""
+    statement = text("""
+        INSERT INTO public.elo_history
+            (timestamp, player_key, queue_type, tier, rank, league_points, wins, losses)
+        VALUES
+            (:timestamp, :player_key, :queue_type, :tier, :rank, :league_points, :wins, :losses)
+    """)
+    with db_connection.begin() as connection:
+        connection.execute(statement, rows)
+
+
 def main():
     logger.info("Starting ELO check process")
     rows = elo_check()
@@ -134,11 +145,10 @@ def main():
         logger.warning("No ranked data to load.")
         return
 
-    df = pd.DataFrame(rows)
-    logger.info(f"Loading {len(df)} scan rows to database")
-    df.to_sql(name="elo_history", con=engine, if_exists='append', index=False)
+    logger.info(f"Loading {len(rows)} scan rows to database")
+    save_scan(rows)
 
-    for queue_type, count in df['queue_type'].value_counts().items():
+    for queue_type, count in Counter(row['queue_type'] for row in rows).most_common():
         logger.info(f"  {queue_type}: {count} players")
     logger.info("Scan data loaded successfully into the database.")
 
