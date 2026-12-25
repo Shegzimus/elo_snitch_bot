@@ -5,7 +5,7 @@ set -eu
 
 # The volume is empty on first deploy, and these are the targets of the
 # symlinks Dockerfile.fly created.
-mkdir -p /data/snapshots /data/wwebjs_auth
+mkdir -p /data/snapshots /data/wa_auth
 
 # The Google service-account JSON is a Fly secret. Secrets are single-line, so
 # it travels base64-encoded. config.py expects it at <project root>/.google/.

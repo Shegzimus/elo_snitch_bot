@@ -73,6 +73,7 @@ elo_snitch_bot/
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
+│       ├── whatsapp.js        # Message text and reconnect rules (pure, tested)
 │       ├── format.js          # Report formatting (pure, tested)
 │       └── data.js            # Reads the pipeline's latest.json
 ├── .env                  # Environment variables (repo root, for docker-compose)
@@ -128,10 +129,10 @@ npm start
 
 On first run the terminal prints a QR code. Open WhatsApp on your phone →
 **Settings → Linked devices → Link a device** → scan it. The session is saved to
-`src/js/.wwebjs_auth/`, so later starts skip the QR entirely. Delete that
+`src/js/.wa_auth/`, so later starts skip the QR entirely. Delete that
 directory to force a re-pair.
 
-Once linked the bot prints `Listening in "<group name>"`. If instead it prints
+Once linked the bot prints `Confirmed group: "<group name>"`. If instead it prints
 that no group matches `WHATSAPP_GROUP_ID`, it lists every group it can see with
 their IDs — copy the right one into `config/.env`.
 

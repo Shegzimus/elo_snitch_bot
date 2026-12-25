@@ -20,7 +20,7 @@ swap_size_mb = 512
 # key for it, and flyctl's HA default is 2.
 #
 # A second machine gets its own volume, so it gets its own empty
-# .wwebjs_auth and sits at the QR screen forever. Scan it and things get worse:
+# .wa_auth and sits at the QR screen forever. Scan it and things get worse:
 # both machines then answer every command, and the group sees each reply twice.
 [[mounts]]
   source = "snitch_data"

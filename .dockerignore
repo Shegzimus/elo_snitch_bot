@@ -19,6 +19,7 @@ npm-debug.log*
 # baked WhatsApp credentials into every image.
 **/.wwebjs_cache/
 **/.wwebjs_auth/
+**/.wa_auth/
 
 # Puppeteer's Chromium download (see .puppeteerrc.cjs) -- ~500MB of Windows
 # binaries that the Linux image has no use for.

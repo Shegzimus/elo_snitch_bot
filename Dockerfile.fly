@@ -51,7 +51,7 @@ COPY src/ ./src/
 # needs to learn that Fly exists. entrypoint.sh creates the targets, because the
 # volume is empty on first boot.
 RUN ln -s /data/snapshots /app/data \
-    && ln -s /data/wwebjs_auth /app/src/js/.wwebjs_auth
+    && ln -s /data/wa_auth /app/src/js/.wa_auth
 
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

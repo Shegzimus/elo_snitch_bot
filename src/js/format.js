@@ -1,5 +1,5 @@
 /**
- * Pure formatting and parsing. No I/O, no whatsapp-web.js, no clock of its own --
+ * Pure formatting and parsing. No I/O, no WhatsApp client, no clock of its own --
  * every function that needs "now" takes it as an argument so the output is
  * reproducible in tests.
  */
