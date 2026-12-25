@@ -20,7 +20,7 @@ QUEUE_TYPES = {
 }
 
 # How far back !elocheck and !topelo look.
-COMPARISON_HOURS: int = 24
+COMPARISON_HOURS: int = 12
 
 def format_tier_rank(tier: str, rank: str)-> str:
     return f"{tier} {rank}" if rank else tier
@@ -253,8 +253,10 @@ def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], Li
 
     The baseline is the newest scan at least COMPARISON_HOURS older than the
     latest one, so the report covers the same period however often the pipeline
-    runs. After a gap in scanning that is simply the last scan before the gap. A
-    player without a scan that old has no baseline yet and is not reported.
+    runs. After a gap in scanning that is simply the last scan before the gap.
+
+    A player without a scan that old is compared with their oldest one, so new
+    sign-ups appear from their second scan instead of being hidden at first.
 
     The selection happens in SQL because elo_history grows without limit and
     this runs hourly; at most two rows per player per queue leave the database.
@@ -270,8 +272,13 @@ def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], Li
             FROM public.elo_history eh
             JOIN latest l
               ON l.player_key = eh.player_key AND l.queue_type = eh.queue_type
-            WHERE eh.timestamp <= l.timestamp - make_interval(hours => :hours)
-            ORDER BY eh.player_key, eh.queue_type, eh.timestamp DESC
+            CROSS JOIN LATERAL (
+                SELECT eh.timestamp <= l.timestamp - make_interval(hours => :hours) AS old_enough
+            ) age
+            WHERE eh.timestamp < l.timestamp
+            -- Old enough: newest first. Otherwise: oldest first.
+            ORDER BY eh.player_key, eh.queue_type, age.old_enough DESC,
+                     CASE WHEN age.old_enough THEN eh.timestamp END DESC, eh.timestamp
         ),
         scans AS (
             SELECT 'current' AS scan, player_key, queue_type, tier, rank, league_points FROM latest

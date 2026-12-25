@@ -41,11 +41,11 @@ def lp(rows):
     return {row["summ_id"]: row["league_points"] for row in rows}
 
 
-def test_baseline_is_the_newest_scan_at_least_24_hours_old(engine):
+def test_baseline_is_the_newest_scan_at_least_12_hours_old(engine):
     save_scan([scan(1, h, 100 - h) for h in range(0, 49)], engine)
     current, _, previous, _ = fetch_previous_elo(engine)
     assert lp(current) == {"one": 100}
-    assert lp(previous) == {"one": 76}
+    assert lp(previous) == {"one": 88}
 
 
 def test_gap_in_scanning_falls_back_to_the_last_scan_before_it(engine):
@@ -53,8 +53,15 @@ def test_gap_in_scanning_falls_back_to_the_last_scan_before_it(engine):
     assert lp(fetch_previous_elo(engine)[2]) == {"one": 10}
 
 
-def test_player_with_under_24_hours_of_history_has_no_baseline(engine):
-    save_scan([scan(1, 0, 50), scan(1, 23, 40)], engine)
+def test_player_with_under_12_hours_of_history_uses_their_oldest_scan(engine):
+    save_scan([scan(1, 0, 50), scan(1, 5, 40), scan(1, 11, 30)], engine)
+    current, _, previous, _ = fetch_previous_elo(engine)
+    assert lp(current) == {"one": 50}
+    assert lp(previous) == {"one": 30}
+
+
+def test_first_ever_scan_has_no_baseline(engine):
+    save_scan([scan(1, 0, 50)], engine)
     current, _, previous, _ = fetch_previous_elo(engine)
     assert lp(current) == {"one": 50}
     assert previous == []
