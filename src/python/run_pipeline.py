@@ -14,12 +14,13 @@ import subprocess
 from pathlib import Path
 
 def run_pipeline():
-    """Execute the four pipeline stages in sequence."""
+    """Execute the pipeline stages in sequence."""
     scripts = [
         "fetch_google_forms_data.py",
         "generate_puuid.py",
         "elo_check.py",
         "elo_tracker.py",
+        "weekly_stats.py",
     ]
 
     script_dir = Path(__file__).parent

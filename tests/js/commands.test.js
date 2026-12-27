@@ -85,6 +85,21 @@ test('each command reads the snapshot folder the pipeline writes', async () => {
     assert.deepStrictEqual(requested, ['top_elo', 'elo_changes', 'winrate/solo']);
 });
 
+test('the weekly commands share one snapshot and each send their own report', async () => {
+    const weekly = {
+        timestamp: STAMP, win_streaks: [], loss_streaks: [], losers: [], climbers: {}, grinders: [],
+    };
+    const titles = { '!streak': 'CURRENT STREAKS', '!wanted': 'WANTED', '!climbers': 'BIGGEST CLIMBERS', '!grind': 'MOST GAMES' };
+    for (const [name, title] of Object.entries(titles)) {
+        const requested = [];
+        const reply = await runCommand(name, {
+            read: async (folder) => { requested.push(folder); return weekly; }, now: NOW,
+        });
+        assert.deepStrictEqual(requested, ['weekly'], name);
+        assert.ok(reply.startsWith(`*${title}`), reply);
+    }
+});
+
 test('reports carry the snapshot age', async () => {
     const later = new Date(2026, 7, 8, 23, 32, 50);
     const reply = await runCommand('!elocheck', { read: readStub, now: later });
