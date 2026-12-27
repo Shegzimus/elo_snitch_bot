@@ -375,8 +375,8 @@ it drops and recreates the `players` and `elo_history` tables.
 
 Riot's `league_points` resets to near zero on promotion, so subtracting two raw
 values reports a tier climb as a large loss. Gold IV 98 LP → Platinum IV 4 LP
-came out as **-94 LP** while the player had in fact gained 306. Because
-`get_top_changes` then ranked by absolute LP, the leaderboard was dominated by
+came out as **-94 LP** while the player had in fact gained 306. Because the
+top-changes report of the time ranked by absolute LP, it was dominated by
 promotions masquerading as the worst losses of the day — the headline output was
 wrong precisely when something worth reporting had happened.
 

@@ -117,38 +117,6 @@ def ladder_points(tier: str, division: str, lp: int)-> int:
         + (lp or 0)
     )
 
-def get_top_changes(changes: List[Dict[str, any]], n: int=5)-> List[Dict[str, any]]:
-    """
-    Get top N changes by absolute ladder movement.
-    Returns a list of top changes sorted by absolute change (descending)
-    """
-    if not changes:
-        return []
-
-    for change in changes:
-        change['absolute_change'] = abs(change.get('lp_change', 0))
-
-    # Ties broken by name so the ordering is stable run to run.
-    sorted_changes: list = sorted(
-        changes,
-        key=lambda x: (-x['absolute_change'], str(x['summ_id']).lower())
-    )
-
-    formatted_top = []
-    for i, change in enumerate(sorted_changes[:n], 1):
-        formatted_top.append({
-            'rank': i,
-            'summ_id': change['summ_id'],
-            'queue': change['queue'],
-            'tier': change['tier'],
-            'lp': change['lp'],
-            'change': change['change'],
-            'lp_change': change.get('lp_change', 0),
-            'absolute_change': change['absolute_change']
-        })
-
-    return formatted_top
-
 def get_top_ranked(players: List[Dict[str, any]], n: int=10)-> List[Dict[str, any]]:
     """The n highest-ranked players of one queue, best first."""
     # Ties broken by name so the ordering is stable run to run.
@@ -181,7 +149,7 @@ def calculate_elo_change(
     """
     if old_tier is None:
         # Nothing to diff against. Report the current standing, and a change of
-        # zero so a newly tracked player cannot dominate the top-changes list.
+        # zero so a newly tracked player does not show up as a huge gain.
         return {
             "lp_change": 0,
             "tier_change": None,
@@ -563,41 +531,16 @@ def format_elo_changes_message(changes: list) -> str:
     
     return message.strip()
 
-def convert_to_python_types(data: List[Dict[str, any]], is_top_changes: bool = False) -> List[Dict[str, any]]:
-    """
-    Convert pandas/numpy types to native Python types
-    
-    Args:
-        data: List of dictionaries containing change data
-        is_top_changes: Whether the data is for top changes (includes additional fields)
-        
-    Returns:
-        List of dictionaries with converted types
-    """
-    result: list = []
-    for item in data:
-        if is_top_changes:
-            converted = {
-                "rank": int(item["rank"]),
-                "summ_id": str(item["summ_id"]),
-                "queue": item["queue"],
-                "tier": item["tier"],
-                "lp": int(item["lp"]),
-                "change": item["change"],
-                "lp_change": int(item["lp_change"]),
-                "absolute_change": int(item["absolute_change"])
-            }
-        else:
-            converted = {
-                "summ_id": str(item["summ_id"]),
-                "queue": item["queue"],
-                "tier": item["tier"],
-                "lp": int(item["lp"]),
-                "lp_change": int(item["lp_change"]),
-                "change": item["change"]
-            }
-        result.append(converted)
-    return result
+def convert_to_python_types(data: List[Dict[str, any]]) -> List[Dict[str, any]]:
+    """Pick the change fields that go into the snapshot, as JSON-safe types."""
+    return [{
+        "summ_id": str(item["summ_id"]),
+        "queue": item["queue"],
+        "tier": item["tier"],
+        "lp": int(item["lp"]),
+        "lp_change": int(item["lp_change"]),
+        "change": item["change"]
+    } for item in data]
 
 def main()->None:
     logger.info("Starting ELO tracker main process")
@@ -613,9 +556,6 @@ def main()->None:
 
     python_changes = convert_to_python_types(changes)
 
-    top_changes = get_top_changes(changes, 5)
-    python_top_changes = convert_to_python_types(top_changes, is_top_changes=True)
-
     date_str, timestamp = get_current_date_time()
 
     data_dir, daily_dir = create_daily_directory("elo_changes")
@@ -629,8 +569,7 @@ def main()->None:
         write_snapshot(file_path, latest_path, {
             "message": message,
             "timestamp": timestamp,
-            "changes": python_changes,
-            "top_changes": python_top_changes
+            "changes": python_changes
         })
         logger.info(f"ELO changes saved to {file_path} and mirrored to latest.json")
     except Exception as e:
