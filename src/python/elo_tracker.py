@@ -19,8 +19,8 @@ QUEUE_TYPES = {
     "RANKED_FLEX_SR": "Flex Queue"
 }
 
-# How far back !elocheck and !topelo look.
-COMPARISON_HOURS: int = 24
+# How far back !elocheck looks.
+COMPARISON_HOURS: int = 12
 
 def format_tier_rank(tier: str, rank: str)-> str:
     return f"{tier} {rank}" if rank else tier
@@ -149,6 +149,20 @@ def get_top_changes(changes: List[Dict[str, any]], n: int=5)-> List[Dict[str, an
 
     return formatted_top
 
+def get_top_ranked(players: List[Dict[str, any]], n: int=10)-> List[Dict[str, any]]:
+    """The n highest-ranked players of one queue, best first."""
+    # Ties broken by name so the ordering is stable run to run.
+    ranked = sorted(
+        players,
+        key=lambda p: (-ladder_points(p['tier'], p['rank'], p['lp']), p['summ_id'].lower())
+    )
+    return [{
+        "summ_id": p['summ_id'],
+        # Riot sends division "I" for apex tiers, which have no divisions.
+        "tier": p['tier'] if p['tier'] in APEX_TIERS else format_tier_rank(p['tier'], p['rank']),
+        "lp": p['lp']
+    } for p in ranked[:n]]
+
 def calculate_elo_change(
     old_tier: str,
     old_division: str,
@@ -253,8 +267,10 @@ def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], Li
 
     The baseline is the newest scan at least COMPARISON_HOURS older than the
     latest one, so the report covers the same period however often the pipeline
-    runs. After a gap in scanning that is simply the last scan before the gap. A
-    player without a scan that old has no baseline yet and is not reported.
+    runs. After a gap in scanning that is simply the last scan before the gap.
+
+    A player without a scan that old is compared with their oldest one, so new
+    sign-ups appear from their second scan instead of being hidden at first.
 
     The selection happens in SQL because elo_history grows without limit and
     this runs hourly; at most two rows per player per queue leave the database.
@@ -270,8 +286,13 @@ def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], Li
             FROM public.elo_history eh
             JOIN latest l
               ON l.player_key = eh.player_key AND l.queue_type = eh.queue_type
-            WHERE eh.timestamp <= l.timestamp - make_interval(hours => :hours)
-            ORDER BY eh.player_key, eh.queue_type, eh.timestamp DESC
+            CROSS JOIN LATERAL (
+                SELECT eh.timestamp <= l.timestamp - make_interval(hours => :hours) AS old_enough
+            ) age
+            WHERE eh.timestamp < l.timestamp
+            -- Old enough: newest first. Otherwise: oldest first.
+            ORDER BY eh.player_key, eh.queue_type, age.old_enough DESC,
+                     CASE WHEN age.old_enough THEN eh.timestamp END DESC, eh.timestamp
         ),
         scans AS (
             SELECT 'current' AS scan, player_key, queue_type, tier, rank, league_points FROM latest
@@ -454,6 +475,7 @@ def fetch_winrate()-> Tuple[List[Dict[str, any]], List[Dict[str, any]]]:
                 "summ_id": str(row['summ_id']),
                 "tier": str(row['tier']),
                 "rank": str(row['rank']),
+                "lp": int(row['lp']),
                 "wins": int(row['wins']),
                 "losses": int(row['losses']),
                 "total_games": int(row['total_games']),
@@ -464,6 +486,7 @@ def fetch_winrate()-> Tuple[List[Dict[str, any]], List[Dict[str, any]]]:
                 "summ_id": str(row['summ_id']),
                 "tier": str(row['tier']),
                 "rank": str(row['rank']),
+                "lp": int(row['lp']),
                 "wins": int(row['wins']),
                 "losses": int(row['losses']),
                 "total_games": int(row['total_games']),
@@ -612,6 +635,21 @@ def main()->None:
         logger.info(f"ELO changes saved to {file_path} and mirrored to latest.json")
     except Exception as e:
         logger.error(f"Failed to save ELO changes data: {e}", exc_info=True)
+
+    if wr_solo or wr_flex:
+        _, timestamp = get_current_date_time()
+        data_dir, daily_dir = create_daily_directory("top_elo")
+        file_path = os.path.join(daily_dir, f"top_elo_{timestamp}.json")
+
+        try:
+            write_snapshot(file_path, os.path.join(data_dir, "latest.json"), {
+                "timestamp": timestamp,
+                "solo": get_top_ranked(wr_solo),
+                "flex": get_top_ranked(wr_flex)
+            })
+            logger.info(f"Top ranked players saved to {file_path} and mirrored to latest.json")
+        except Exception as e:
+            logger.error(f"Failed to save top ranked players: {e}", exc_info=True)
 
     if wr_solo:
         logger.info("Processing solo/duo winrate data")

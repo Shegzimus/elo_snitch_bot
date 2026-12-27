@@ -8,6 +8,7 @@ from elo_tracker import (
     format_tier_rank,
     format_winrate_message,
     get_top_changes,
+    get_top_ranked,
     process_queue_changes,
 )
 
@@ -70,6 +71,36 @@ def test_absolute_change_is_the_magnitude():
     top = get_top_changes([change("x", -42)], n=1)
     assert top[0]["absolute_change"] == 42
     assert top[0]["lp_change"] == -42
+
+
+# --- top ranked --------------------------------------------------------------
+
+def ranked(summ_id, tier, rank, lp):
+    return {"summ_id": summ_id, "tier": tier, "rank": rank, "lp": lp}
+
+
+def test_top_ranked_orders_by_rank_before_lp():
+    players = [
+        ranked("gold", "GOLD", "I", 99),
+        ranked("master", "MASTER", "I", 0),
+        ranked("plat_low", "PLATINUM", "IV", 90),
+        ranked("plat_high", "PLATINUM", "II", 1),
+        ranked("grandmaster", "GRANDMASTER", "I", 500),
+    ]
+
+    top = get_top_ranked(players)
+
+    assert [p["summ_id"] for p in top] == ["grandmaster", "master", "plat_high", "plat_low", "gold"]
+    assert [p["tier"] for p in top][:3] == ["GRANDMASTER", "MASTER", "PLATINUM II"]
+
+
+def test_top_ranked_keeps_ten_and_breaks_ties_by_name():
+    players = [ranked(name, "GOLD", "I", 5) for name in "lkjihgfedcBA"]
+    assert [p["summ_id"] for p in get_top_ranked(players)] == list("ABcdefghij")
+
+
+def test_top_ranked_empty():
+    assert get_top_ranked([]) == []
 
 
 # --- process_queue_changes ---------------------------------------------------

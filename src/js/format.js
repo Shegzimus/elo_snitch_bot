@@ -130,6 +130,26 @@ function formatTopChanges(data, now = new Date()) {
     return message + updatedLine(data.timestamp, now);
 }
 
+function formatTopElo(data, now = new Date()) {
+    const queues = [['Solo/Duo Queue', data?.solo ?? []], ['Flex Queue', data?.flex ?? []]];
+    if (queues.every(([, players]) => players.length === 0)) {
+        return 'No ranking data available!';
+    }
+
+    let message = '*TOP 10 HIGHEST RANKED PLAYERS*\n';
+    for (const [queue, players] of queues) {
+        message += `\n*${queue}:*\n`;
+        if (players.length === 0) {
+            message += 'No ranked players.\n';
+        }
+        players.forEach((player, index) => {
+            message += `${index + 1}. ${player.summ_id} - ${player.tier} (${player.lp} LP)\n`;
+        });
+    }
+
+    return message + updatedLine(data.timestamp, now);
+}
+
 function formatFullChanges(data, now = new Date()) {
     const changes = (data && data.changes) || [];
     if (changes.length === 0) {
@@ -196,7 +216,7 @@ function formatHelp() {
         'Available commands:\n' +
         '!elocheck - Full ELO changes list\n' +
         '!winrate - Solo/duo win rates\n' +
-        '!topelo - Top 5 ELO changes\n' +
+        '!topelo - Top 10 highest ranked players\n' +
         '!help - This message';
 }
 
@@ -207,6 +227,7 @@ module.exports = {
     formatHelp,
     formatTimestamp,
     formatTopChanges,
+    formatTopElo,
     formatWinrate,
     parseCommand,
     parseTimestamp,
