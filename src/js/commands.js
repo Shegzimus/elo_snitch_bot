@@ -10,9 +10,9 @@ const format = require('./format');
 
 const COMMANDS = {
     '!topelo': {
-        source: 'elo_changes',
-        render: format.formatTopChanges,
-        missing: 'No ELO changes data available!',
+        source: 'top_elo',
+        render: format.formatTopElo,
+        missing: 'No ranking data available!',
     },
     '!elocheck': {
         source: 'elo_changes',

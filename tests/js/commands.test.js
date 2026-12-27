@@ -17,6 +17,11 @@ const snapshots = {
         changes: [{ summ_id: 'Sadme17', queue: 'Solo/Duo Queue', tier: 'GOLD IV', lp: 4, change: '+25 LP' }],
         top_changes: [{ summ_id: 'Sadme17', tier: 'GOLD IV', lp: 4, change: '+25 LP' }],
     },
+    top_elo: {
+        timestamp: STAMP,
+        solo: [{ summ_id: 'Sadme17', tier: 'GOLD IV', lp: 4 }],
+        flex: [],
+    },
     'winrate/solo': {
         timestamp: STAMP,
         changes: [{ summ_id: 'Sadme17', tier: 'GOLD', rank: 'IV', wins: 5, losses: 5, win_rate: 50 }],
@@ -37,7 +42,7 @@ test('every command in the table is one parseCommand recognises', () => {
 
 test('runCommand renders each report from its own snapshot', async () => {
     const top = await runCommand('!topelo', { read: readStub, now: NOW });
-    assert.match(top, /TOP 5 ELO CHANGES/);
+    assert.match(top, /TOP 10 HIGHEST RANKED PLAYERS/);
 
     const full = await runCommand('!elocheck', { read: readStub, now: NOW });
     assert.match(full, /FULL ELO CHANGES/);
@@ -59,7 +64,7 @@ test('!help works before the pipeline has ever run', async () => {
 });
 
 test('runCommand reports missing data distinctly per source', async () => {
-    assert.strictEqual(await runCommand('!topelo', { read: readNothing, now: NOW }), 'No ELO changes data available!');
+    assert.strictEqual(await runCommand('!topelo', { read: readNothing, now: NOW }), 'No ranking data available!');
     assert.strictEqual(await runCommand('!elocheck', { read: readNothing, now: NOW }), 'No ELO changes data available!');
     assert.strictEqual(await runCommand('!winrate', { read: readNothing, now: NOW }), 'No winrate data available!');
 });
@@ -70,7 +75,7 @@ test('runCommand propagates a read failure rather than reporting no data', async
     await assert.rejects(() => runCommand('!topelo', { read: readBroken, now: NOW }), SyntaxError);
 });
 
-test('the ELO commands read the same snapshot as the pipeline mirrors it', async () => {
+test('each command reads the snapshot folder the pipeline writes', async () => {
     const requested = [];
     const spy = async (folder) => { requested.push(folder); return snapshots[folder] ?? null; };
 
@@ -78,7 +83,7 @@ test('the ELO commands read the same snapshot as the pipeline mirrors it', async
     await runCommand('!elocheck', { read: spy, now: NOW });
     await runCommand('!winrate', { read: spy, now: NOW });
 
-    assert.deepStrictEqual(requested, ['elo_changes', 'elo_changes', 'winrate/solo']);
+    assert.deepStrictEqual(requested, ['top_elo', 'elo_changes', 'winrate/solo']);
 });
 
 test('reports carry the snapshot age', async () => {

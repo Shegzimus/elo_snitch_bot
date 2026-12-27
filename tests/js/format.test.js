@@ -13,6 +13,7 @@ const {
     formatHelp,
     formatTimestamp,
     formatTopChanges,
+    formatTopElo,
     formatWinrate,
     parseCommand,
     parseTimestamp,
@@ -194,6 +195,28 @@ test('formatTopChanges handles an empty or absent snapshot', () => {
     assert.strictEqual(formatTopChanges({ top_changes: [] }, NOW), 'No ELO changes available!');
     assert.strictEqual(formatTopChanges({}, NOW), 'No ELO changes available!');
     assert.strictEqual(formatTopChanges(null, NOW), 'No ELO changes available!');
+});
+
+// --- formatTopElo ------------------------------------------------------------
+
+test('formatTopElo numbers each queue separately', () => {
+    const message = formatTopElo({
+        timestamp: STAMP,
+        solo: [{ summ_id: 'A', tier: 'MASTER', lp: 120 }, { summ_id: 'B', tier: 'GOLD II', lp: 7 }],
+        flex: [{ summ_id: 'B', tier: 'SILVER I', lp: 0 }],
+    }, NOW);
+
+    assert.match(message, /^\*TOP 10 HIGHEST RANKED PLAYERS\*/);
+    assert.match(message, /\*Solo\/Duo Queue:\*\n1\. A - MASTER \(120 LP\)\n2\. B - GOLD II \(7 LP\)\n/);
+    assert.match(message, /\*Flex Queue:\*\n1\. B - SILVER I \(0 LP\)\n/);
+    assert.match(message, /_Last updated: 2026\/08\/08 21:32:50/);
+});
+
+test('formatTopElo handles one empty queue, and no data at all', () => {
+    const message = formatTopElo({ timestamp: STAMP, solo: [{ summ_id: 'A', tier: 'GOLD II', lp: 7 }], flex: [] }, NOW);
+    assert.match(message, /\*Flex Queue:\*\nNo ranked players\./);
+    assert.strictEqual(formatTopElo({ solo: [], flex: [] }, NOW), 'No ranking data available!');
+    assert.strictEqual(formatTopElo(null, NOW), 'No ranking data available!');
 });
 
 // --- formatFullChanges -------------------------------------------------------

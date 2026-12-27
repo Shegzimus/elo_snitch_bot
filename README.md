@@ -145,7 +145,7 @@ in direct messages.
 | Command | Reports |
 |---|---|
 | `!elocheck` | Every tracked player's ELO change over the last 12 hours, grouped by queue |
-| `!topelo` | The five largest ELO changes over the last 12 hours |
+| `!topelo` | The ten highest-ranked players in solo/duo and in flex |
 | `!winrate` | Solo/duo win rates, most active players, and totals |
 | `!help` | The command list |
 
