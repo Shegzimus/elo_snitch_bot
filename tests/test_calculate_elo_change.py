@@ -187,7 +187,7 @@ def test_master_to_grandmaster_is_not_a_phantom_tier_jump():
 # --- edge cases --------------------------------------------------------------
 
 def test_first_time_tracking_reports_zero_change():
-    """A newly tracked player must not dominate the top-changes leaderboard."""
+    """A newly tracked player must not show up as a huge gain."""
     result = calculate_elo_change(None, None, None, "GOLD", "II", 40)
 
     assert result["lp_change"] == 0

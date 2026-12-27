@@ -12,7 +12,6 @@ const {
     formatFullChanges,
     formatHelp,
     formatTimestamp,
-    formatTopChanges,
     formatTopElo,
     formatWinrate,
     parseCommand,
@@ -148,22 +147,6 @@ const eloData = {
             change: '-14 LP',
         },
     ],
-    top_changes: [
-        {
-            rank: 1,
-            summ_id: 'Rahzzcal',
-            tier: 'EMERALD II',
-            lp: 95,
-            change: '+1229 LP - PROMOTED from SILVER to EMERALD',
-        },
-        {
-            rank: 2,
-            summ_id: 'Sadme17',
-            tier: 'PLATINUM IV',
-            lp: 4,
-            change: '+25 LP',
-        },
-    ],
 };
 
 const winrateData = {
@@ -174,28 +157,6 @@ const winrateData = {
         { summ_id: 'Rahzzcal', tier: 'EMERALD', rank: 'II', wins: 40, losses: 40, win_rate: 50 },
     ],
 };
-
-// --- formatTopChanges --------------------------------------------------------
-
-test('formatTopChanges numbers the entries and bolds promotions', () => {
-    const message = formatTopChanges(eloData, NOW);
-
-    assert.match(message, /^\*TOP 5 ELO CHANGES\*/);
-    assert.match(message, /#1 Rahzzcal: EMERALD II \(95 LP\) \*\+1229 LP - PROMOTED from SILVER to EMERALD\*/);
-    // A plain LP move is not bolded.
-    assert.match(message, /#2 Sadme17: PLATINUM IV \(4 LP\) \+25 LP\n/);
-});
-
-test('formatTopChanges reports the snapshot age', () => {
-    const message = formatTopChanges(eloData, new Date(2026, 7, 8, 23, 32, 50));
-    assert.match(message, /_Last updated: 2026\/08\/08 21:32:50 \(2 hours ago\)_$/);
-});
-
-test('formatTopChanges handles an empty or absent snapshot', () => {
-    assert.strictEqual(formatTopChanges({ top_changes: [] }, NOW), 'No ELO changes available!');
-    assert.strictEqual(formatTopChanges({}, NOW), 'No ELO changes available!');
-    assert.strictEqual(formatTopChanges(null, NOW), 'No ELO changes available!');
-});
 
 // --- formatTopElo ------------------------------------------------------------
 

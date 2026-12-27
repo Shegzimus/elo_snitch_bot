@@ -15,7 +15,6 @@ const snapshots = {
     elo_changes: {
         timestamp: STAMP,
         changes: [{ summ_id: 'Sadme17', queue: 'Solo/Duo Queue', tier: 'GOLD IV', lp: 4, change: '+25 LP' }],
-        top_changes: [{ summ_id: 'Sadme17', tier: 'GOLD IV', lp: 4, change: '+25 LP' }],
     },
     top_elo: {
         timestamp: STAMP,

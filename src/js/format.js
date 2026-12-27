@@ -116,20 +116,6 @@ function emphasise(change) {
     return text.includes('PROMOTED') || text.includes('DEMOTED') ? `*${text}*` : text;
 }
 
-function formatTopChanges(data, now = new Date()) {
-    const changes = (data && data.top_changes) || [];
-    if (changes.length === 0) {
-        return 'No ELO changes available!';
-    }
-
-    let message = '*TOP 5 ELO CHANGES*\n\n';
-    changes.forEach((change, index) => {
-        message += `#${index + 1} ${change.summ_id}: ${change.tier} (${change.lp} LP) ${emphasise(change.change)}\n`;
-    });
-
-    return message + updatedLine(data.timestamp, now);
-}
-
 function formatTopElo(data, now = new Date()) {
     const queues = [['Solo/Duo Queue', data?.solo ?? []], ['Flex Queue', data?.flex ?? []]];
     if (queues.every(([, players]) => players.length === 0)) {
@@ -226,7 +212,6 @@ module.exports = {
     formatFullChanges,
     formatHelp,
     formatTimestamp,
-    formatTopChanges,
     formatTopElo,
     formatWinrate,
     parseCommand,
