@@ -1,34 +1,38 @@
-"""The SQL that picks which scans to compare, and the SQL that finds streaks.
+"""The SQL that compares scans, finds streaks and decides whose games to fetch.
 
 Needs a real Postgres, so it is skipped unless TEST_DATABASE_URL is set. Point it
-at a throwaway database: the tests recreate the players and elo_history tables.
+at a throwaway database: the tests recreate players, elo_history and matches.
 """
 
 import os
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
 
 from elo_check import save_scan
 from elo_tracker import fetch_previous_elo
+from match_history import fetch_due_players, fetch_games, save_games
 from weekly_stats import fetch_streaks
 
 URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 NOW = datetime(2026, 8, 9, 12, 0, 0)
+MATCHES_SQL = Path(__file__).parents[1] / "sql/migrations/003_create_matches.sql"
 
 
 @pytest.fixture
 def engine():
     engine = create_engine(URL)
     with engine.begin() as connection:
-        connection.execute(text("DROP TABLE IF EXISTS elo_history, players"))
+        connection.execute(text("DROP TABLE IF EXISTS matches, elo_history, players"))
         connection.execute(text("CREATE TABLE players (id INT PRIMARY KEY, summ_id TEXT, puuid TEXT)"))
         connection.execute(text("""CREATE TABLE elo_history (timestamp TIMESTAMP, player_key INT,
             queue_type TEXT, tier TEXT, rank TEXT, league_points INT, wins INT, losses INT)"""))
         connection.execute(text("INSERT INTO players VALUES (1, 'one', 'p1'), (2, 'two', 'p2')"))
+        connection.execute(text(MATCHES_SQL.read_text()))
     yield engine
     engine.dispose()
 
@@ -114,3 +118,39 @@ def test_short_and_stale_streaks_are_left_out(engine):
 def test_season_reset_ends_a_streak(engine):
     save_scan(record((50, 40), (55, 40), (0, 0), (3, 0)), engine)
     assert streaks(engine) == {"one": ("win", 3)}
+
+
+def stored_game(hours_ago, player=1, match_id="m1"):
+    return {"match_id": match_id, "player_key": player, "queue_type": "RANKED_SOLO_5x5", "champion": "Lux",
+            "kills": 0, "deaths": 5, "assists": 0, "won": False, "duration_seconds": 1500,
+            "ended_at": NOW - timedelta(hours=hours_ago)}
+
+
+def due(engine):
+    return [row["summ_id"] for row in fetch_due_players(engine, NOW - timedelta(hours=24))]
+
+
+def test_only_players_whose_record_changed_in_the_window_are_due(engine):
+    save_scan(record((5, 5), (5, 5)) + record((5, 5), (5, 6), player=2), engine)
+    assert due(engine) == ["two"]
+
+
+def test_an_old_game_is_not_due(engine):
+    save_scan(record((5, 5), (5, 6), newest=30), engine)
+    assert due(engine) == []
+
+
+def test_player_stays_due_until_a_game_that_recent_is_stored(engine):
+    save_scan(record((5, 5), (5, 6), (5, 6)), engine)  # The game ended 1 to 2 hours ago.
+    save_games(engine, [stored_game(3)])
+    assert due(engine) == ["one"]
+    save_games(engine, [stored_game(1.5, match_id="m2")])
+    assert due(engine) == []
+
+
+def test_saving_a_game_twice_keeps_one_row(engine):
+    save_games(engine, [stored_game(1), stored_game(1, player=2)])
+    save_games(engine, [stored_game(1)])
+    save_games(engine, [])
+    assert sorted(row["summ_id"] for row in fetch_games(engine, NOW - timedelta(hours=24))) == ["one", "two"]
+    assert fetch_games(engine, NOW) == []

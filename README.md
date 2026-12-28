@@ -70,7 +70,8 @@ elo_snitch_bot/
 │   │   ├── generate_puuid.py  # Player PUUID generation
 │   │   ├── elo_check.py       # ELO checking
 │   │   ├── elo_tracker.py     # ELO tracking and reporting
-│   │   └── weekly_stats.py    # Weekly leaderboards and streaks
+│   │   ├── weekly_stats.py    # Weekly leaderboards and streaks
+│   │   └── match_history.py   # Recent games and worst KDAs
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
@@ -106,6 +107,11 @@ docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
 ```bash
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   < sql/migrations/001_verify.sql
+```
+   Then create the table `!feeders` needs:
+```bash
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/003_create_matches.sql
 ```
 5. Start the WhatsApp bot (from the repo root) — see [WhatsApp Bot](#whatsapp-bot)
    for the first-run QR pairing:
@@ -152,6 +158,7 @@ in direct messages.
 | `!wanted` | The biggest LP loser of the last 7 days, and the runners-up |
 | `!climbers` | The biggest LP gains of the last 7 days, per queue |
 | `!grind` | Who played the most ranked games in the last 7 days |
+| `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!help` | The command list |
 
 Each report ends with when the pipeline last ran, in both absolute and relative
@@ -182,6 +189,7 @@ The bot runs hourly (via cron or systemd timer) and executes the following tasks
 3. `elo_check.py` - Check current ELO for all players
 4. `elo_tracker.py` - Track and report ELO changes
 5. `weekly_stats.py` - Weekly leaderboards and streaks
+6. `match_history.py` - Store recent ranked games and find the worst KDAs
 
 ## Scheduling the Pipeline
 
@@ -265,6 +273,7 @@ the migrations to it from your machine:
 ```bash
 psql "$NEON_URL" -f sql/migrations/001_consolidate_players.sql
 psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
+psql "$NEON_URL" -f sql/migrations/003_create_matches.sql
 ```
 
 Then create the app and its volume. The volume must be in

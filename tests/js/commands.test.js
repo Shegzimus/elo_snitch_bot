@@ -85,6 +85,13 @@ test('each command reads the snapshot folder the pipeline writes', async () => {
     assert.deepStrictEqual(requested, ['top_elo', 'elo_changes', 'winrate/solo']);
 });
 
+test('!feeders reads its own snapshot', async () => {
+    const requested = [];
+    const read = async (folder) => { requested.push(folder); return { timestamp: STAMP, feeders: [] }; };
+    assert.match(await runCommand('!feeders', { read, now: NOW }), /^\*FEEDERS OF THE DAY\*/);
+    assert.deepStrictEqual(requested, ['feeders']);
+});
+
 test('the weekly commands share one snapshot and each send their own report', async () => {
     const weekly = {
         timestamp: STAMP, win_streaks: [], loss_streaks: [], losers: [], climbers: {}, grinders: [],
