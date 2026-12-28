@@ -44,6 +44,11 @@ const COMMANDS = {
         render: format.formatGrind,
         missing: 'No weekly data available!',
     },
+    '!feeders': {
+        source: 'feeders',
+        render: format.formatFeeders,
+        missing: 'No match data available!',
+    },
     // No source: the help text does not depend on pipeline output.
     '!help': {
         render: format.formatHelp,

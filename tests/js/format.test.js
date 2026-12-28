@@ -12,6 +12,7 @@ const {
     formatFullChanges,
     COMMAND_NAMES,
     formatClimbers,
+    formatFeeders,
     formatGrind,
     formatHelp,
     formatStreaks,
@@ -308,4 +309,26 @@ test('the weekly reports survive a week with no games', () => {
     for (const render of [formatStreaks, formatWanted, formatClimbers, formatGrind]) {
         assert.match(render(emptyWeek, NOW), /Nobody[^]*_Last updated: 2026\/08\/08/);
     }
+});
+
+// --- !feeders ----------------------------------------------------------------
+
+const fed = {
+    summ_id: 'TK HYDRA', champion: 'Miss Fortune', queue: 'Solo/Duo Queue',
+    kills: 1, deaths: 10, assists: 4, kda: 0.5, won: false, minutes: 24,
+};
+
+test('formatFeeders shows the score, champion and result', () => {
+    const message = formatFeeders({ timestamp: STAMP, feeders: [fed, { ...fed, summ_id: 'B', won: true }] }, NOW);
+    assert.match(message, /^\*FEEDERS OF THE DAY\*\n\n\*1\. TK HYDRA\* - 1\/10\/4 \(0\.50 KDA\)\nMiss Fortune, lost in 24 min \(Solo\/Duo Queue\)\n/);
+    assert.match(message, /\n\n\*2\. B\* - .*\nMiss Fortune, won in 24 min/);
+});
+
+test('formatFeeders only clears everyone while the data is fresh', () => {
+    const empty = { timestamp: STAMP, feeders: [] };
+    assert.match(formatFeeders(empty, NOW), /Nobody fed in the last 24 hours/);
+    const later = new Date(NOW.getTime() + 4 * 60 * 60 * 1000);
+    assert.match(formatFeeders(empty, later), /out of date/);
+    assert.doesNotMatch(formatFeeders(empty, later), /Nobody fed/);
+    assert.match(formatFeeders({ ...empty, timestamp: 'bad' }, NOW), /out of date/);
 });

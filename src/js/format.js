@@ -8,7 +8,7 @@
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
 const COMMAND_NAMES = [
-    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!help',
+    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!help',
 ];
 
 /**
@@ -249,6 +249,25 @@ function formatGrind(data, now = new Date()) {
         'Nobody has played ranked.')}${updatedLine(data.timestamp, now)}`;
 }
 
+// The pipeline runs hourly, so by now it has failed several times in a row.
+const STALE_AFTER = 3 * HOUR;
+
+function formatFeeders(data, now = new Date()) {
+    let message = '*FEEDERS OF THE DAY*\n';
+    for (const [index, game] of data.feeders.entries()) {
+        message += `\n*${index + 1}. ${game.summ_id}* - ${game.kills}/${game.deaths}/${game.assists} (${game.kda.toFixed(2)} KDA)\n` +
+            `${game.champion}, ${game.won ? 'won' : 'lost'} in ${game.minutes} min (${game.queue})\n`;
+    }
+    if (data.feeders.length === 0) {
+        // An empty list only clears everyone if the pipeline is still looking.
+        const updated = parseTimestamp(data.timestamp);
+        message += updated && now - updated < STALE_AFTER
+            ? '\nNobody fed in the last 24 hours. Suspicious.\n'
+            : '\nThe match data is out of date, so nobody can be exposed right now.\n';
+    }
+    return message + updatedLine(data.timestamp, now);
+}
+
 function formatHelp() {
     return '*ELO SNITCH BOT*\n\n' +
         'Available commands:\n' +
@@ -259,6 +278,7 @@ function formatHelp() {
         '!wanted - Biggest LP loser of the week\n' +
         '!climbers - Biggest LP gains of the week\n' +
         '!grind - Most games played this week\n' +
+        '!feeders - Worst KDAs of the last 24 hours\n' +
         '!help - This message';
 }
 
@@ -266,6 +286,7 @@ module.exports = {
     COMMAND_NAMES,
     formatAge,
     formatClimbers,
+    formatFeeders,
     formatFullChanges,
     formatGrind,
     formatHelp,
