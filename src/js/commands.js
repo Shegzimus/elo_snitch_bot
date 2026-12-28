@@ -24,6 +24,26 @@ const COMMANDS = {
         render: format.formatWinrate,
         missing: 'No winrate data available!',
     },
+    '!streak': {
+        source: 'weekly',
+        render: format.formatStreaks,
+        missing: 'No weekly data available!',
+    },
+    '!wanted': {
+        source: 'weekly',
+        render: format.formatWanted,
+        missing: 'No weekly data available!',
+    },
+    '!climbers': {
+        source: 'weekly',
+        render: format.formatClimbers,
+        missing: 'No weekly data available!',
+    },
+    '!grind': {
+        source: 'weekly',
+        render: format.formatGrind,
+        missing: 'No weekly data available!',
+    },
     // No source: the help text does not depend on pipeline output.
     '!help': {
         render: format.formatHelp,

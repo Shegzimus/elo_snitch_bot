@@ -10,9 +10,14 @@ const assert = require('node:assert');
 const {
     formatAge,
     formatFullChanges,
+    COMMAND_NAMES,
+    formatClimbers,
+    formatGrind,
     formatHelp,
+    formatStreaks,
     formatTimestamp,
     formatTopElo,
+    formatWanted,
     formatWinrate,
     parseCommand,
     parseTimestamp,
@@ -26,8 +31,8 @@ const STAMP = '2026-08-08_21-32-50';
 
 // --- parseCommand ------------------------------------------------------------
 
-test('parseCommand accepts the four commands', () => {
-    for (const name of ['!elocheck', '!winrate', '!topelo', '!help']) {
+test('parseCommand accepts every command', () => {
+    for (const name of COMMAND_NAMES) {
         assert.strictEqual(parseCommand(name), name);
     }
 });
@@ -246,7 +251,61 @@ test('formatWinrate handles an empty roster without dividing by zero', () => {
 
 test('formatHelp names every command the bot answers', () => {
     const message = formatHelp();
-    for (const name of ['!elocheck', '!winrate', '!topelo', '!help']) {
+    for (const name of COMMAND_NAMES) {
         assert.ok(message.includes(name), name);
+    }
+});
+
+// --- weekly reports ----------------------------------------------------------
+
+const loser = (summ_id, lp_change) => ({
+    summ_id, lp_change, queue: 'Solo/Duo Queue', tier: 'SILVER IV', lp: 89, wins: 0, losses: 6,
+});
+const weekly = {
+    timestamp: STAMP,
+    win_streaks: [],
+    loss_streaks: [{ summ_id: 'TK HYDRA', queue: 'Solo/Duo Queue', games: 6 }],
+    losers: [loser('TK HYDRA', -139), loser('SRM Kanedi', -76)],
+    climbers: {
+        'Solo/Duo Queue': [{ summ_id: 'Nigerian Lotus', lp_change: 49, tier: 'GOLD II', lp: 60 }],
+        'Flex Queue': [],
+    },
+    grinders: [{ summ_id: 'Lord Loyesco', wins: 7, losses: 9 }, { summ_id: 'B', wins: 1, losses: 0 }],
+};
+const emptyWeek = {
+    timestamp: STAMP, win_streaks: [], loss_streaks: [], losers: [], climbers: { 'Flex Queue': [] }, grinders: [],
+};
+
+test('formatStreaks separates winning from losing', () => {
+    assert.match(formatStreaks(weekly, NOW),
+        /\*Winning:\*\nNobody has won 3 in a row\.\n\n\*Losing:\*\n1\. TK HYDRA - 6 in a row \(Solo\/Duo Queue\)\n/);
+});
+
+test('formatWanted names one suspect and lists the rest', () => {
+    const message = formatWanted(weekly, NOW);
+    assert.match(message, /^\*WANTED: TK HYDRA\*/);
+    assert.match(message, /losing 139 LP this week/);
+    assert.match(message, /\*Record:\* 0W-6L\n\*Last seen:\* SILVER IV \(89 LP\)/);
+    assert.match(message, /investigation:\*\n1\. SRM Kanedi: -76 LP \(Solo\/Duo Queue\)/);
+});
+
+test('formatWanted leaves out the runners-up when there are none', () => {
+    assert.doesNotMatch(formatWanted({ ...weekly, losers: [loser('X', -5)] }, NOW), /investigation/);
+});
+
+test('formatClimbers lists each queue', () => {
+    const message = formatClimbers(weekly, NOW);
+    assert.match(message, /\*Solo\/Duo Queue:\*\n1\. Nigerian Lotus: \+49 LP - now GOLD II \(60 LP\)\n/);
+    assert.match(message, /\*Flex Queue:\*\nNobody climbed\.\n/);
+});
+
+test('formatGrind counts games and handles a single one', () => {
+    const message = formatGrind(weekly, NOW);
+    assert.match(message, /1\. Lord Loyesco - 16 games \(7W-9L\)\n2\. B - 1 game \(1W-0L\)\n/);
+});
+
+test('the weekly reports survive a week with no games', () => {
+    for (const render of [formatStreaks, formatWanted, formatClimbers, formatGrind]) {
+        assert.match(render(emptyWeek, NOW), /Nobody[^]*_Last updated: 2026\/08\/08/);
     }
 });

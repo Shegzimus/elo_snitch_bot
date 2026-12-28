@@ -69,7 +69,8 @@ elo_snitch_bot/
 │   │   ├── fetch_google_forms_data.py  # Fetch player data
 │   │   ├── generate_puuid.py  # Player PUUID generation
 │   │   ├── elo_check.py       # ELO checking
-│   │   └── elo_tracker.py     # ELO tracking and reporting
+│   │   ├── elo_tracker.py     # ELO tracking and reporting
+│   │   └── weekly_stats.py    # Weekly leaderboards and streaks
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
@@ -147,6 +148,10 @@ in direct messages.
 | `!elocheck` | Every tracked player's ELO change over the last 12 hours, grouped by queue |
 | `!topelo` | The ten highest-ranked players in solo/duo and in flex |
 | `!winrate` | Solo/duo win rates, most active players, and totals |
+| `!streak` | Current runs of three or more wins or losses |
+| `!wanted` | The biggest LP loser of the last 7 days, and the runners-up |
+| `!climbers` | The biggest LP gains of the last 7 days, per queue |
+| `!grind` | Who played the most ranked games in the last 7 days |
 | `!help` | The command list |
 
 Each report ends with when the pipeline last ran, in both absolute and relative
@@ -176,6 +181,7 @@ The bot runs hourly (via cron or systemd timer) and executes the following tasks
 2. `generate_puuid.py` - Generate PUUIDs for players
 3. `elo_check.py` - Check current ELO for all players
 4. `elo_tracker.py` - Track and report ELO changes
+5. `weekly_stats.py` - Weekly leaderboards and streaks
 
 ## Scheduling the Pipeline
 

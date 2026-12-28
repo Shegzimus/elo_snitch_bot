@@ -1,4 +1,4 @@
-"""The SQL that picks which scans to compare.
+"""The SQL that picks which scans to compare, and the SQL that finds streaks.
 
 Needs a real Postgres, so it is skipped unless TEST_DATABASE_URL is set. Point it
 at a throwaway database: the tests recreate the players and elo_history tables.
@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, text
 
 from elo_check import save_scan
 from elo_tracker import fetch_previous_elo
+from weekly_stats import fetch_streaks
 
 URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
@@ -32,9 +33,9 @@ def engine():
     engine.dispose()
 
 
-def scan(player, hours_ago, lp, queue="RANKED_SOLO_5x5"):
+def scan(player, hours_ago, lp, queue="RANKED_SOLO_5x5", wins=1, losses=1):
     return {"timestamp": NOW - timedelta(hours=hours_ago), "player_key": player, "queue_type": queue,
-            "tier": "GOLD", "rank": "I", "league_points": lp, "wins": 1, "losses": 1}
+            "tier": "GOLD", "rank": "I", "league_points": lp, "wins": wins, "losses": losses}
 
 
 def lp(rows):
@@ -73,3 +74,43 @@ def test_queues_and_players_do_not_mix(engine):
     solo, flex, old_solo, old_flex = fetch_previous_elo(engine)
     assert (lp(solo), lp(old_solo)) == ({"one": 1, "two": 5}, {"one": 2, "two": 6})
     assert (lp(flex), lp(old_flex)) == ({"one": 3}, {"one": 4})
+
+
+def test_comparison_period_can_be_changed(engine):
+    save_scan([scan(1, 0, 90), scan(1, 12, 80), scan(1, 168, 10)], engine)
+    assert lp(fetch_previous_elo(engine, 168)[2]) == {"one": 10}
+
+
+def record(*counts, player=1, newest=0):
+    """Hourly scans from (wins, losses) pairs, oldest first."""
+    return [scan(player, newest + len(counts) - 1 - i, 0, wins=w, losses=l) for i, (w, l) in enumerate(counts)]
+
+
+def streaks(engine):
+    return {row["summ_id"]: (row["result"], row["games"]) for row in fetch_streaks(engine)}
+
+
+def test_streak_counts_back_to_the_last_opposite_result(engine):
+    # Two games in one hour count twice; hours without games do not end a streak.
+    save_scan(record((5, 5), (6, 5), (6, 6), (6, 8), (6, 8), (6, 9)), engine)
+    assert streaks(engine) == {"one": ("loss", 4)}
+
+
+def test_streak_starts_after_an_hour_with_both_results(engine):
+    save_scan(record((0, 0), (3, 0), (4, 1), (7, 1)), engine)
+    assert streaks(engine) == {"one": ("win", 3)}
+
+
+def test_no_streak_when_the_latest_hour_had_both_results(engine):
+    save_scan(record((0, 0), (5, 0), (6, 1)), engine)
+    assert streaks(engine) == {}
+
+
+def test_short_and_stale_streaks_are_left_out(engine):
+    save_scan(record((0, 0), (2, 0)) + record((0, 0), (9, 0), player=2, newest=200), engine)
+    assert streaks(engine) == {}
+
+
+def test_season_reset_ends_a_streak(engine):
+    save_scan(record((50, 40), (55, 40), (0, 0), (3, 0)), engine)
+    assert streaks(engine) == {"one": ("win", 3)}

@@ -4,10 +4,12 @@
  * reproducible in tests.
  */
 
-// The only three report commands, plus !help. Anything else is ignored in
+// Every command the bot answers. Anything else is ignored in
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
-const COMMAND_NAMES = ['!elocheck', '!winrate', '!topelo', '!help'];
+const COMMAND_NAMES = [
+    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!help',
+];
 
 /**
  * Extract a command from a raw message body, or null if it isn't one.
@@ -70,7 +72,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 function plural(count, noun) {
-    return `${count} ${noun}${count === 1 ? '' : 's'} ago`;
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 /**
@@ -89,12 +91,12 @@ function formatAge(timestamp, now = new Date()) {
         return 'just now';
     }
     if (elapsed < HOUR) {
-        return plural(Math.floor(elapsed / MINUTE), 'minute');
+        return `${plural(Math.floor(elapsed / MINUTE), 'minute')} ago`;
     }
     if (elapsed < DAY) {
-        return plural(Math.floor(elapsed / HOUR), 'hour');
+        return `${plural(Math.floor(elapsed / HOUR), 'hour')} ago`;
     }
-    return plural(Math.floor(elapsed / DAY), 'day');
+    return `${plural(Math.floor(elapsed / DAY), 'day')} ago`;
 }
 
 /**
@@ -197,22 +199,80 @@ function formatWinrate(data, now = new Date()) {
     return message + updatedLine(data.timestamp, now);
 }
 
+// A numbered list, or `empty` when there is nothing to number.
+function numbered(rows, render, empty) {
+    if (rows.length === 0) {
+        return `${empty}\n`;
+    }
+    return rows.map((row, index) => `${index + 1}. ${render(row)}\n`).join('');
+}
+
+function formatStreaks(data, now = new Date()) {
+    const streak = (row) => `${row.summ_id} - ${row.games} in a row (${row.queue})`;
+    return '*CURRENT STREAKS*\n' +
+        `\n*Winning:*\n${numbered(data.win_streaks, streak, 'Nobody has won 3 in a row.')}` +
+        `\n*Losing:*\n${numbered(data.loss_streaks, streak, 'Nobody has lost 3 in a row.')}` +
+        updatedLine(data.timestamp, now);
+}
+
+function formatWanted(data, now = new Date()) {
+    const [suspect, ...accomplices] = data.losers;
+    if (!suspect) {
+        return `*WANTED*\n\nNobody has lost LP this week. Suspicious.\n${updatedLine(data.timestamp, now)}`;
+    }
+
+    let message = `*WANTED: ${suspect.summ_id}*\n\n` +
+        `*Crime:* losing ${-suspect.lp_change} LP this week\n` +
+        `*Scene:* ${suspect.queue}\n` +
+        `*Record:* ${suspect.wins}W-${suspect.losses}L\n` +
+        `*Last seen:* ${suspect.tier} (${suspect.lp} LP)\n`;
+    if (accomplices.length > 0) {
+        message += `\n*Also under investigation:*\n${numbered(accomplices,
+            (row) => `${row.summ_id}: ${row.lp_change} LP (${row.queue})`)}`;
+    }
+    return message + updatedLine(data.timestamp, now);
+}
+
+function formatClimbers(data, now = new Date()) {
+    let message = '*BIGGEST CLIMBERS THIS WEEK*\n';
+    for (const [queue, players] of Object.entries(data.climbers)) {
+        message += `\n*${queue}:*\n${numbered(players,
+            (row) => `${row.summ_id}: +${row.lp_change} LP - now ${row.tier} (${row.lp} LP)`,
+            'Nobody climbed.')}`;
+    }
+    return message + updatedLine(data.timestamp, now);
+}
+
+function formatGrind(data, now = new Date()) {
+    return `*MOST GAMES THIS WEEK*\n\n${numbered(data.grinders,
+        (row) => `${row.summ_id} - ${plural(row.wins + row.losses, 'game')} (${row.wins}W-${row.losses}L)`,
+        'Nobody has played ranked.')}${updatedLine(data.timestamp, now)}`;
+}
+
 function formatHelp() {
     return '*ELO SNITCH BOT*\n\n' +
         'Available commands:\n' +
         '!elocheck - Full ELO changes list\n' +
         '!winrate - Solo/duo win rates\n' +
         '!topelo - Top 10 highest ranked players\n' +
+        '!streak - Who is on a win or loss streak\n' +
+        '!wanted - Biggest LP loser of the week\n' +
+        '!climbers - Biggest LP gains of the week\n' +
+        '!grind - Most games played this week\n' +
         '!help - This message';
 }
 
 module.exports = {
     COMMAND_NAMES,
     formatAge,
+    formatClimbers,
     formatFullChanges,
+    formatGrind,
     formatHelp,
+    formatStreaks,
     formatTimestamp,
     formatTopElo,
+    formatWanted,
     formatWinrate,
     parseCommand,
     parseTimestamp,

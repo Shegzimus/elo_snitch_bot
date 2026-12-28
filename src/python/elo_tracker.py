@@ -117,6 +117,10 @@ def ladder_points(tier: str, division: str, lp: int)-> int:
         + (lp or 0)
     )
 
+def rank_label(tier: str, division: str)-> str:
+    """format_tier_rank without the division "I" that Riot sends for apex tiers."""
+    return tier if tier in APEX_TIERS else format_tier_rank(tier, division)
+
 def get_top_ranked(players: List[Dict[str, any]], n: int=10)-> List[Dict[str, any]]:
     """The n highest-ranked players of one queue, best first."""
     # Ties broken by name so the ordering is stable run to run.
@@ -126,8 +130,7 @@ def get_top_ranked(players: List[Dict[str, any]], n: int=10)-> List[Dict[str, an
     )
     return [{
         "summ_id": p['summ_id'],
-        # Riot sends division "I" for apex tiers, which have no divisions.
-        "tier": p['tier'] if p['tier'] in APEX_TIERS else format_tier_rank(p['tier'], p['rank']),
+        "tier": rank_label(p['tier'], p['rank']),
         "lp": p['lp']
     } for p in ranked[:n]]
 
@@ -230,11 +233,14 @@ def fetch_players(db_connection: object)-> List[Dict[str, any]]:
         """)).mappings()
         return [dict(row) for row in rows]
 
-def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], List[dict], List[dict]]:
+def fetch_previous_elo(
+    db_connection: object,
+    hours: int=COMPARISON_HOURS
+)-> Tuple[List[dict], List[dict], List[dict], List[dict]]:
     """Each player's latest scan, and the scan to compare it against.
 
-    The baseline is the newest scan at least COMPARISON_HOURS older than the
-    latest one, so the report covers the same period however often the pipeline
+    The baseline is the newest scan at least `hours` older than the latest
+    one, so the report covers the same period however often the pipeline
     runs. After a gap in scanning that is simply the last scan before the gap.
 
     A player without a scan that old is compared with their oldest one, so new
@@ -263,16 +269,17 @@ def fetch_previous_elo(db_connection: object)-> Tuple[List[dict], List[dict], Li
                      CASE WHEN age.old_enough THEN eh.timestamp END DESC, eh.timestamp
         ),
         scans AS (
-            SELECT 'current' AS scan, player_key, queue_type, tier, rank, league_points FROM latest
+            SELECT 'current' AS scan, * FROM latest
             UNION ALL
-            SELECT 'previous', player_key, queue_type, tier, rank, league_points FROM baseline
+            SELECT 'previous', * FROM baseline
         )
-        SELECT s.scan, p.summ_id, s.queue_type, s.tier, s.rank, s.league_points
+        SELECT s.scan, s.timestamp, s.player_key, p.summ_id, s.queue_type,
+               s.tier, s.rank, s.league_points, s.wins, s.losses
         FROM scans s
         JOIN public.players p ON s.player_key = p.id
     """)
     with db_connection.connect() as connection:
-        rows = [dict(row) for row in connection.execute(query, {"hours": COMPARISON_HOURS}).mappings()]
+        rows = [dict(row) for row in connection.execute(query, {"hours": hours}).mappings()]
 
     def select(scan: str, queue_type: str)-> List[dict]:
         return [r for r in rows if r['scan'] == scan and r['queue_type'] == queue_type]
