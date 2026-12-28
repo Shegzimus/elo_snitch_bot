@@ -320,8 +320,18 @@ const fed = {
 
 test('formatFeeders shows the score, champion and result', () => {
     const message = formatFeeders({ timestamp: STAMP, feeders: [fed, { ...fed, summ_id: 'B', won: true }] }, NOW);
-    assert.match(message, /^\*FEEDERS OF THE DAY\*\n\n\*1\. TK HYDRA\* - 1\/10\/4 \(0\.50 KDA\)\nMiss Fortune, lost in 24 min \(Solo\/Duo Queue\)\n/);
+    assert.match(message, /^\*FEEDERS OF THE DAY\*\n\n\*1\. TK HYDRA\* - 1\/10\/4 \(0\.50 KDA\) - _.+_\nMiss Fortune, lost in 24 min \(Solo\/Duo Queue\)\n/);
     assert.match(message, /\n\n\*2\. B\* - .*\nMiss Fortune, won in 24 min/);
+});
+
+test('formatFeeders gives equal KDAs different jokes, and keeps them until the next update', () => {
+    const jokes = (timestamp, now) =>
+        formatFeeders({ timestamp, feeders: [fed, fed] }, now).match(/ - _.+_/g);
+    const [first, second] = jokes(STAMP, NOW);
+    assert.notStrictEqual(first, second);
+    assert.deepStrictEqual(jokes(STAMP, new Date(NOW.getTime() + 30 * 60 * 1000)), [first, second]);
+    assert.notStrictEqual(jokes('2026-08-08_22-32-50', NOW)[0], first);
+    assert.doesNotMatch(formatFeeders({ timestamp: 'bad', feeders: [fed] }, NOW), /undefined/);
 });
 
 test('formatFeeders only clears everyone while the data is fresh', () => {

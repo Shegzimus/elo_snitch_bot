@@ -77,6 +77,7 @@ elo_snitch_bot/
 │       ├── commands.js        # Command table and rate limiting
 │       ├── whatsapp.js        # Message text and reconnect rules (pure, tested)
 │       ├── format.js          # Report formatting (pure, tested)
+│       ├── feeder_comments.js # The !feeders jokes, by KDA
 │       └── data.js            # Reads the pipeline's latest.json
 ├── .env                  # Environment variables (repo root, for docker-compose)
 ├── Dockerfile            # Docker configuration

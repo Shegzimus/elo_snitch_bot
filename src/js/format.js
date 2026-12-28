@@ -4,6 +4,8 @@
  * reproducible in tests.
  */
 
+const { feederComment } = require('./feeder_comments');
+
 // Every command the bot answers. Anything else is ignored in
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
@@ -253,14 +255,17 @@ function formatGrind(data, now = new Date()) {
 const STALE_AFTER = 3 * HOUR;
 
 function formatFeeders(data, now = new Date()) {
+    const updated = parseTimestamp(data.timestamp);
+    // New jokes with every hourly update, but the same ones if asked twice in between.
+    const hour = updated ? Math.floor(updated / HOUR) : 0;
+
     let message = '*FEEDERS OF THE DAY*\n';
     for (const [index, game] of data.feeders.entries()) {
-        message += `\n*${index + 1}. ${game.summ_id}* - ${game.kills}/${game.deaths}/${game.assists} (${game.kda.toFixed(2)} KDA)\n` +
+        message += `\n*${index + 1}. ${game.summ_id}* - ${game.kills}/${game.deaths}/${game.assists} (${game.kda.toFixed(2)} KDA) - _${feederComment(game.kda, hour + index)}_\n` +
             `${game.champion}, ${game.won ? 'won' : 'lost'} in ${game.minutes} min (${game.queue})\n`;
     }
     if (data.feeders.length === 0) {
         // An empty list only clears everyone if the pipeline is still looking.
-        const updated = parseTimestamp(data.timestamp);
         message += updated && now - updated < STALE_AFTER
             ? '\nNobody fed in the last 24 hours. Suspicious.\n'
             : '\nThe match data is out of date, so nobody can be exposed right now.\n';
