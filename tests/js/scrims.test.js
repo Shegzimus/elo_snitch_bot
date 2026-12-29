@@ -70,7 +70,7 @@ test('!scrims and !scrimstats share one snapshot', async () => {
     assert.match(await runCommand('!scrims', { read, now: NOW }),
         /^\*RECENT SCRIMS\* \(7 saved\)\n\n\*1\. RED won 42-32\* \(34 min\)\nWon: Best\nLost: Carry, Feeder\nBest KDA: Best \(Lux\) 4\/4\/4\n/);
     assert.match(await runCommand('!scrimstats', { read, now: NOW }),
-        /^\*SCRIM STATS\* \(7 scrims\)\n\n1\. \*Carry\* - 2W-1L \(67%\)\n2\.88 KDA, 41% damage, 8\.1 CS\/min\nSivir x2, Zeri\n/);
+        /^\*SCRIM STATS\* \(7 scrims\)\n\n1\. \*Carry\* - 2W-1L \(67%\)\n2\.88 KDA, 41% damage, 8\.1 CS\/min\n\n_Last updated/);
     assert.deepStrictEqual(requested, ['scrims', 'scrims']);
 });
 

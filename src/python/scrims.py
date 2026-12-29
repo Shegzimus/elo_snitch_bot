@@ -283,8 +283,10 @@ def player_summaries(scrims: List[dict]) -> List[dict]:
             "kda": round(kda(total("kills"), total("deaths"), total("assists")), 2),
             "damage_share": round(total("damage_share") / len(played), 3),
             "cs_per_minute": round(total("cs") / total("minutes"), 1),
+            # How often they picked each champion. Not shown yet: it is for a command
+            # with stats per champion.
             "champions": [{"name": champion_name(name), "games": count}
-                          for name, count in Counter(game["champion"] for game in played).most_common(3)],
+                          for name, count in Counter(game["champion"] for game in played).most_common()],
         })
     return sorted(summaries, key=lambda s: (-s["games"], -s["win_rate"], -s["kda"], s["name"].lower()))
 
