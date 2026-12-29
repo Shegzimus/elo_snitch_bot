@@ -9,7 +9,7 @@ const { Readable } = require('stream');
 
 const { runCommand } = require('../../src/js/commands');
 const { createQueue, importReplay } = require('../../src/js/replays');
-const { formatImport, formatScoreboard, formatScrims, formatScrimStats } = require('../../src/js/scrim_format');
+const { formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats } = require('../../src/js/scrim_format');
 const { replayDocument } = require('../../src/js/whatsapp');
 
 const STAMP = '2026-08-08_21-32-50';
@@ -58,6 +58,12 @@ test('formatScoreboard puts the winner first and names the highlights', () => {
     assert.doesNotMatch(formatScoreboard({ ...scrim, players: [], best: null, feeder: null }), /undefined|Best KDA/);
 });
 
+test('formatReceived says how many replays are ahead', () => {
+    assert.match(formatReceived(0), /received\. Processing it now/);
+    assert.match(formatReceived(1), /after 1 other replay\./);
+    assert.match(formatReceived(4), /after 4 other replays\./);
+});
+
 test('formatImport explains duplicates and refusals', () => {
     assert.match(formatImport({ status: 'saved', scrim }), /SCRIM RESULT/);
     assert.match(formatImport({ status: 'duplicate', match_id: 'EUW1_1' }), /already saved \(EUW1_1\).*not counted again/);
@@ -70,7 +76,7 @@ test('!scrims and !scrimstats share one snapshot', async () => {
     assert.match(await runCommand('!scrims', { read, now: NOW }),
         /^\*RECENT SCRIMS\* \(7 saved\)\n\n\*1\. RED won 42-32\* \(34 min\)\nWon: Best\nLost: Carry, Feeder\nBest KDA: Best \(Lux\) 4\/4\/4\n/);
     assert.match(await runCommand('!scrimstats', { read, now: NOW }),
-        /^\*SCRIM STATS\* \(7 scrims\)\n\n1\. \*Carry\* - 2W-1L \(67%\)\n2\.88 KDA, 41% damage, 8\.1 CS\/min\nSivir x2, Zeri\n/);
+        /^\*SCRIM STATS\* \(7 scrims\)\n\n1\. \*Carry\* - 2W-1L \(67%\)\n2\.88 KDA, 41% damage, 8\.1 CS\/min\n\n_Last updated/);
     assert.deepStrictEqual(requested, ['scrims', 'scrims']);
 });
 
@@ -108,10 +114,12 @@ test('the queue runs one task at a time, survives a failure and refuses overflow
     };
     const first = queue.add(task('a', true));
     const second = queue.add(task('b'));
+    assert.strictEqual(queue.length, 2);
     assert.strictEqual(queue.add(task('c')), null);
     await assert.rejects(first);
     await second;
     assert.deepStrictEqual(events, ['a start', 'a end', 'b start', 'b end']);
     await queue.add(task('d'));
     assert.strictEqual(events.at(-1), 'd end');
+    assert.strictEqual(queue.length, 0);
 });

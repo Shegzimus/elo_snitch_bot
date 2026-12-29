@@ -166,7 +166,7 @@ in direct messages.
 | `!grind` | Who played the most ranked games in the last 7 days |
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!scrims` | The five most recent scrims |
-| `!scrimstats` | Each person's record over every scrim: wins, KDA, damage share, CS and champions |
+| `!scrimstats` | Each person's record over every scrim: wins, KDA, damage share and CS |
 | `!help` | The command list |
 
 Each report ends with when the pipeline last ran, in both absolute and relative
@@ -181,8 +181,8 @@ message.
 ### Scrims
 
 Riot's API does not return custom lobbies, so scrims come from replay files. Send
-the `.rofl` to the group as a document, with its original file name, and the bot
-stores the game and replies with a scoreboard.
+the `.rofl` to the group as a document, with its original file name. The bot
+confirms it, stores the game and replies with a scoreboard.
 
 - Each game counts once, however many people upload it or rename the file.
 - Matchmade games, remakes and anything but 5v5 are refused. Checking for

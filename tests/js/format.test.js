@@ -342,3 +342,10 @@ test('formatFeeders only clears everyone while the data is fresh', () => {
     assert.doesNotMatch(formatFeeders(empty, later), /Nobody fed/);
     assert.match(formatFeeders({ ...empty, timestamp: 'bad' }, NOW), /out of date/);
 });
+
+test('formatHelp lists the scrim commands in their own section', () => {
+    const sections = Object.fromEntries(formatHelp().split('\n\n').slice(1)
+        .map((section) => [section.split('\n')[0], section.match(/^!\w+/gm)]));
+    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrimstats']);
+    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES].sort());
+});

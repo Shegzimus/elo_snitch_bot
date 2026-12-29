@@ -274,20 +274,30 @@ function formatFeeders(data, now = new Date()) {
 }
 
 function formatHelp() {
-    return '*ELO SNITCH BOT*\n\n' +
-        'Available commands:\n' +
-        '!elocheck - Full ELO changes list\n' +
-        '!winrate - Solo/duo win rates\n' +
-        '!topelo - Top 10 highest ranked players\n' +
-        '!streak - Who is on a win or loss streak\n' +
-        '!wanted - Biggest LP loser of the week\n' +
-        '!climbers - Biggest LP gains of the week\n' +
-        '!grind - Most games played this week\n' +
-        '!feeders - Worst KDAs of the last 24 hours\n' +
-        '!scrims - The latest custom-lobby scrims\n' +
-        '!scrimstats - Everyone\'s record in scrims\n' +
-        '!help - This message\n\n' +
-        'To add a scrim, send its .rofl replay here as a document.';
+    return `*ELO SNITCH BOT*
+
+*Ranked*
+_Updated every hour_
+!elocheck - Everyone's ELO change in the last 12 hours
+!topelo - Top 10 highest ranked players
+!winrate - Solo/duo win rates
+
+*Fame and shame*
+_Ranked games, last 7 days unless noted_
+!streak - Who is on a win or loss streak
+!climbers - Biggest LP gains
+!grind - Most games played
+!wanted - Biggest LP loser
+!feeders - Worst KDAs _(last 24 hours)_
+
+*Scrims*
+_Custom 5v5 lobbies_
+!scrims - The latest scrims
+!scrimstats - Everyone's record in scrims
+_To add a scrim, send its .rofl replay here as a document and keep the original file name._
+
+*Other*
+!help - This message`;
 }
 
 module.exports = {

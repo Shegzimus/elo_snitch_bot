@@ -42,6 +42,13 @@ function formatScoreboard(scrim) {
     return message;
 }
 
+/** The immediate answer to an upload. `ahead` is how many replays must finish first. */
+function formatReceived(ahead) {
+    return ahead === 0
+        ? 'Replay received. Processing it now...'
+        : `Replay received. It will be processed after ${plural(ahead, 'other replay')}.`;
+}
+
 /** What to say about an uploaded replay, given the result scrims.py printed. */
 function formatImport(result) {
     if (result.status === 'saved') {
@@ -77,12 +84,9 @@ function formatScrimStats(data, now = new Date()) {
     if (data.players.length === 0) {
         return `*SCRIM STATS*\n${NO_SCRIMS}`;
     }
-    const champions = (player) => player.champions
-        .map(({ name, games }) => (games > 1 ? `${name} x${games}` : name)).join(', ');
     return `*SCRIM STATS* (${plural(data.total, 'scrim')})\n\n${numbered(data.players, (player) =>
         `*${player.name}* - ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
-        `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n` +
-        `${champions(player)}\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
+        `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
 }
 
-module.exports = { formatImport, formatScoreboard, formatScrims, formatScrimStats };
+module.exports = { formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats };
