@@ -156,3 +156,13 @@ test('senderId is the same on every device and never a phone number', () => {
     assert.strictEqual(from({ participant: '49123@s.whatsapp.net' }), null);
     assert.strictEqual(senderId({ key: { fromMe: true } }, undefined), null);
 });
+
+test('!scrims <role> puts the opponents in brackets', async () => {
+    const top = [{ name: 'A', wins: 2, losses: 1, win_rate: 67, stats: [
+        { label: 'Turret damage', value: '7.0k', opponents: '2.0k' }, { label: 'CS/min', value: '8.6', opponents: null }] }];
+    const ask = (name, roles) => runCommand(name, { read: async () => ({ ...data, roles, min_role_games: 3 }), now: NOW });
+    assert.match(await ask('!scrims top', { top }),
+        /^\*TOP IN SCRIMS\*\n_Average per game, at least 3 games_\n\n1\. \*A\* - 2W-1L \(67%\)\nTurret damage: 7\.0k \(opponents 2\.0k\)\nCS\/min: 8\.6\n\n_Last updated/);
+    assert.match(await ask('!scrims adc', { top, adc: [] }), /^\*ADC IN SCRIMS\*\n\nNobody has played 3 scrims in this role yet\./);
+    assert.match(await ask('!scrims mid', undefined), /Nobody has played 3 scrims/); // An older snapshot.
+});

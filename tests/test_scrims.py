@@ -30,6 +30,9 @@ def player(n, **changes):
         "MINIONS_KILLED": "150", "NEUTRAL_MINIONS_KILLED": "30", "GOLD_EARNED": "10000",
         "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "20000", "TOTAL_TIME_SPENT_DEAD": "100", "TIME_PLAYED": "1800",
         "FRIENDLY_TURRET_LOST": "9" if blue else "2", "DRAGON_KILLS": "0", "BARON_KILLS": "0",
+        "TEAM_POSITION": ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")[n % 5], "VISION_SCORE": "30",
+        "TOTAL_DAMAGE_DEALT_TO_TURRETS": "5000", "TOTAL_DAMAGE_DEALT_TO_EPIC_MONSTERS": "1000", "WARD_KILLED": "2",
+        "NEUTRAL_MINIONS_KILLED_ENEMY_JUNGLE": "3", "VISION_WARDS_BOUGHT_IN_GAME": "1", "TIME_CCING_OTHERS": "10",
     }, **changes}
 
 
@@ -87,6 +90,19 @@ def test_games_that_are_not_scrims_are_refused():
         parse_scrim("EUW1_1", missing)
 
 
+def test_aram_is_refused():
+    aram = lobby({n: {"NEUTRAL_MINIONS_KILLED": "0", "TEAM_POSITION": ""} for n in range(10)})
+    with pytest.raises(RejectedReplay, match="ARAM"):
+        parse_scrim("EUW1_1", aram)
+
+
+@pytest.mark.parametrize("bots", [
+    {3: {"PUUID": ""}}, {3: {"PUUID": "00000000-0000-0000-0000-000000000000"}}, {3: {"PUUID": "same"}, 4: {"PUUID": "same"}}])
+def test_games_with_bots_are_refused(bots):
+    with pytest.raises(RejectedReplay, match="bots"):
+        parse_scrim("EUW1_1", lobby(bots))
+
+
 def test_fingerprint_follows_the_result_not_the_file():
     original = parse_scrim("EUW1_1", lobby())["fingerprint"]
     assert parse_scrim("EUW1_2", lobby()[::-1][5:] + lobby()[5:])["fingerprint"] == original
@@ -99,7 +115,7 @@ def test_names_cannot_break_the_message():
 
 
 @pytest.mark.parametrize("status, info, refusal", [
-    (404, None, None), (200, {"tournamentCode": "EUW-1"}, None), (200, {}, "matchmade"),
+    (404, None, None), (200, {"tournamentCode": "EUW-1"}, None), (200, {}, "not a custom lobby"),
     (401, None, "expired"), (503, None, "expired")])
 def test_only_custom_lobbies_are_accepted(monkeypatch, status, info, refusal):
     class Response:
@@ -199,6 +215,33 @@ def test_full_stats_are_kept_except_for_opted_out_players(engine, tmp_path, monk
         rows = connection.execute(text("SELECT puuid, raw_stats FROM scrim_players ORDER BY puuid")).all()
     assert [row.puuid for row in rows] == [f"id{n}" for n in range(1, 10)]
     assert rows[0].raw_stats == player(1)
+
+
+def test_roles_compare_with_the_opponents_actually_faced(engine, tmp_path):
+    # P0 plays top three times against P5; P5 misses the third, when P9 fills in.
+    upload(engine, tmp_path, 1000001, {0: {"TOTAL_DAMAGE_DEALT_TO_TURRETS": "9000"}, 5: {"TOTAL_DAMAGE_DEALT_TO_TURRETS": "1000"}})
+    upload(engine, tmp_path, 1000002, {0: {"TOTAL_DAMAGE_DEALT_TO_TURRETS": "9000", "GOLD_EARNED": "2"}, 5: {"TOTAL_DAMAGE_DEALT_TO_TURRETS": "1000"}})
+    roles = lambda: json.loads((tmp_path / "data/scrims/latest.json").read_text())["roles"]
+    assert set(roles()) == set(scrims.ROLE_STATS) and not any(roles().values())
+    upload(engine, tmp_path, 1000003, {0: {"TOTAL_DAMAGE_DEALT_TO_TURRETS": "3000", "GOLD_EARNED": "3"}, 5: {"TEAM_POSITION": "UTILITY"},
+                                       9: {"TEAM_POSITION": "TOP", "TOTAL_DAMAGE_DEALT_TO_TURRETS": "4000"}})
+    assert [row["name"] for row in roles()["top"]] == ["P0"]  # P5 and P9 have too few games there.
+    top = roles()["top"][0]
+    assert (top["wins"], top["losses"], top["win_rate"]) == (0, 3, 0)
+    assert top["stats"][0] == {"label": "Turret damage", "value": "7.0k", "opponents": "2.0k"}
+    assert [row["name"] for row in roles()["jungle"]] == ["P6", "P1"]  # Winners first.
+    assert [s["value"] for s in roles()["jungle"][0]["stats"]] == ["1.0k", "40%", "3.0"]
+    assert [s["value"] for s in roles()["mid"][0]["stats"]] == ["667", "2.0", "40%"]
+    assert [s["value"] for s in roles()["adc"][0]["stats"]] == ["667", "20%", "6.0"]
+    assert [s["value"] for s in roles()["support"][0]["stats"]] == ["1.0", "2.0", "1.0", "10 s"]
+
+
+def test_role_without_visible_opponents_has_no_comparison(engine, tmp_path, monkeypatch):
+    monkeypatch.setattr(scrims, "OPTED_OUT", {"p5"})
+    for number in (1000001, 1000002, 1000003):
+        upload(engine, tmp_path, number, {0: {"GOLD_EARNED": str(number)}})
+    [top] = json.loads((tmp_path / "data/scrims/latest.json").read_text())["roles"]["top"]
+    assert top["name"] == "P0" and top["stats"][0]["opponents"] is None
 
 
 # --- links ---------------------------------------------------------------------

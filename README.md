@@ -170,6 +170,7 @@ in direct messages.
 | `!grind` | Who played the most ranked games in the last 7 days |
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!scrims` | The five most recent scrims |
+| `!scrims top` | Everyone with at least 3 scrims in that role, next to the average of the opponents they faced. Also `jungle`, `mid`, `adc` and `support` |
 | `!scrimstats` | Your own record since the first upload you appear in: wins, KDA, damage share and CS |
 | `!scrimstats all` | The same for everyone |
 | `!link Name#TAG` | Link your WhatsApp to your Riot ID, which `!scrimstats` needs |
@@ -192,7 +193,7 @@ the `.rofl` to the group as a document, with its original file name. The bot
 confirms it, stores the game and replies with a scoreboard.
 
 - Each game counts once, however many people upload it or rename the file.
-- Matchmade games, remakes and anything but 5v5 are refused. Checking for
+- Matchmade games, ARAM, games with bots, remakes and anything but 5v5 are refused. Checking for
   matchmade games needs a working Riot key.
 - Replays carry no date. Scrims are ordered by Riot's game number.
 - To leave someone out, add their Riot name in lower case to `OPTED_OUT` in

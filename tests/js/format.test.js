@@ -254,7 +254,8 @@ test('formatWinrate handles an empty roster without dividing by zero', () => {
 test('formatHelp names every command the bot answers', () => {
     const message = formatHelp();
     for (const name of COMMAND_NAMES) {
-        assert.ok(message.includes(name), name);
+        // The roles share one line: "!scrims top - ... (or jungle, mid, ...)".
+        assert.ok(message.includes(name.replace(/^!scrims (?!top)/, '')), name);
     }
 });
 
@@ -346,9 +347,9 @@ test('formatFeeders only clears everyone while the data is fresh', () => {
 
 test('formatHelp lists the scrim commands in their own section', () => {
     const sections = Object.fromEntries(formatHelp().split('\n\n').slice(1)
-        .map((section) => [section.split('\n')[0], section.match(/^!\w+( all)?/gm)]));
-    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrimstats', '!scrimstats all']);
-    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES, '!link', '!unlink'].sort());
+        .map((section) => [section.split('\n')[0], section.match(/^!\w+( all| top)?/gm)]));
+    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrims top', '!scrimstats', '!scrimstats all']);
+    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES.filter((name) => !/^!scrims (?!top)/.test(name)), '!link', '!unlink'].sort());
 });
 
 test('parseLink reads the Riot ID as typed, spaces included', () => {
@@ -363,4 +364,11 @@ test('parseLink reads the Riot ID as typed, spaces included', () => {
 test('parseCommand accepts !scrimstats all but no other extra words', () => {
     assert.strictEqual(parseCommand('!ScrimStats  All'), '!scrimstats all');
     assert.strictEqual(parseCommand('!scrimstats please'), null);
+});
+
+test('parseCommand knows the roles and their other names', () => {
+    assert.strictEqual(parseCommand('!Scrims  Top'), '!scrims top');
+    assert.strictEqual(parseCommand('!scrims bot'), '!scrims adc');
+    assert.strictEqual(parseCommand('!scrims supp'), '!scrims support');
+    assert.strictEqual(parseCommand('!scrims tomorrow?'), null);
 });

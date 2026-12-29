@@ -89,6 +89,23 @@ function formatScrimStats(data, now = new Date()) {
         `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
 }
 
+const ROLE_TITLES = { top: 'TOP', jungle: 'JUNGLE', mid: 'MID', adc: 'ADC', support: 'SUPPORT' };
+
+/** !scrims <role>: everyone with enough games there, next to the opponents they faced. */
+function formatScrimRole(role, data, now = new Date()) {
+    const players = data.roles?.[role] ?? [];
+    const minimum = data.min_role_games ?? 3;
+    const title = `*${ROLE_TITLES[role]} IN SCRIMS*\n`;
+    if (players.length === 0) {
+        return `${title}\nNobody has played ${minimum} scrims in this role yet.\n${updatedLine(data.timestamp, now)}`;
+    }
+    const stat = ({ label, value, opponents }) =>
+        `${label}: ${value}${opponents === null ? '' : ` (opponents ${opponents})`}\n`;
+    return `${title}_Average per game, at least ${minimum} games_\n\n${numbered(players, (player) =>
+        `*${player.name}* - ${player.wins}W-${player.losses}L (${player.win_rate}%)\n${player.stats.map(stat).join('')}`,
+    )}${updatedLine(data.timestamp, now).trimStart()}`;
+}
+
 const HOW_TO_LINK = 'Send !link followed by your Riot ID, for example: !link YourName#EUW';
 
 /** The record of whoever asked, found through their !link. */
@@ -111,7 +128,7 @@ function formatOwnScrimStats(data, now = new Date(), sender = null) {
 /** The answer to !link and !unlink, given the result links.py printed. */
 function formatLink(result) {
     if (result.status === 'linked') {
-        return `Your WhatsApp is now linked to ${result.name}. Send !scrimstats to see your scrims.`;
+        return `Your WhatsApp is now linked to ${result.name}. Send !scrimstats to see your scrims performance.`;
     }
     if (result.status === 'unlinked') {
         return `${result.name} is no longer linked.`;
@@ -120,5 +137,5 @@ function formatLink(result) {
 }
 
 module.exports = {
-    HOW_TO_LINK, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    HOW_TO_LINK, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 };

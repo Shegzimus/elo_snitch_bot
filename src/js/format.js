@@ -10,8 +10,19 @@ const { feederComment } = require('./feeder_comments');
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
 const COMMAND_NAMES = [
-    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!scrims', '!scrimstats', '!scrimstats all', '!help',
+    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!scrims', '!scrims top', '!scrims jungle', '!scrims mid', '!scrims adc', '!scrims support',
+    '!scrimstats', '!scrimstats all', '!help',
 ];
+
+// Other names people use for a role.
+const ALIASES = {
+    '!scrims jg': '!scrims jungle',
+    '!scrims middle': '!scrims mid',
+    '!scrims bot': '!scrims adc',
+    '!scrims bottom': '!scrims adc',
+    '!scrims sup': '!scrims support',
+    '!scrims supp': '!scrims support',
+};
 
 /**
  * Extract a command from a raw message body, or null if it isn't one.
@@ -24,7 +35,8 @@ function parseCommand(body) {
     if (typeof body !== 'string') {
         return null;
     }
-    const candidate = body.trim().toLowerCase().replace(/\s+/g, ' ');
+    const typed = body.trim().toLowerCase().replace(/\s+/g, ' ');
+    const candidate = ALIASES[typed] ?? typed;
     return COMMAND_NAMES.includes(candidate) ? candidate : null;
 }
 
@@ -301,6 +313,7 @@ _Ranked games, last 7 days unless noted_
 *Scrims*
 _SR only_
 !scrims - The latest scrims
+!scrims top - Best in a role _(or jungle, mid, adc, support)_
 !scrimstats - Your own record in scrims
 !scrimstats all - Everyone's record in scrims
 _To add a scrim, send its .rofl replay here as a document and keep the original file name._
