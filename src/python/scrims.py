@@ -38,6 +38,47 @@ MIN_SECONDS: int = 5 * 60
 MAX_STATS_BYTES: int = 2 * 1024 * 1024
 SIDES = {"100": "blue", "200": "red"}
 
+# Fewer games than this in a role say more about the matchup than the player.
+MIN_ROLE_GAMES: int = 3
+ROLES = {"TOP": "top", "JUNGLE": "jungle", "MIDDLE": "mid", "BOTTOM": "adc", "UTILITY": "support"}
+# What each role is judged by: label, the value for one game, and how to show it.
+# The replay's Missions_ fields are left out, some hold impossible values.
+ROLE_STATS = {
+    "top": [
+        ("Turret damage", lambda g: g["turret_damage"], "thousands"),
+        ("CS/min", lambda g: g["cs"] / g["minutes"], "decimal"),
+        ("Damage/min", lambda g: g["damage"] / g["minutes"], "whole"),
+    ],
+    "jungle": [
+        ("Dragon and baron damage", lambda g: g["epic_damage"], "thousands"),
+        ("Kill participation", lambda g: (g["kills"] + g["assists"]) / max(g["team_kills"], 1), "percent"),
+        ("Enemy jungle monsters", lambda g: g["enemy_jungle"], "decimal"),
+    ],
+    "mid": [
+        ("Damage/min", lambda g: g["damage"] / g["minutes"], "whole"),
+        ("Damage per gold", lambda g: g["damage"] / max(g["gold"], 1), "decimal"),
+        ("Kill participation", lambda g: (g["kills"] + g["assists"]) / max(g["team_kills"], 1), "percent"),
+    ],
+    "adc": [
+        ("Damage/min", lambda g: g["damage"] / g["minutes"], "whole"),
+        ("Damage share", lambda g: g["damage_share"], "percent"),
+        ("CS/min", lambda g: g["cs"] / g["minutes"], "decimal"),
+    ],
+    "support": [
+        ("Vision/min", lambda g: g["vision"] / g["minutes"], "decimal"),
+        ("Wards cleared", lambda g: g["wards_cleared"], "decimal"),
+        ("Control wards", lambda g: g["control_wards"], "decimal"),
+        ("Crowd control", lambda g: g["crowd_control"], "seconds"),
+    ],
+}
+SHOW = {
+    "thousands": lambda value: f"{value / 1000:.1f}k",
+    "whole": lambda value: f"{value:,.0f}",
+    "decimal": lambda value: f"{value:.1f}",
+    "percent": lambda value: f"{100 * value:.0f}%",
+    "seconds": lambda value: f"{value:.0f} s",
+}
+
 
 class RejectedReplay(Exception):
     """The replay cannot be used. The message is shown in the group."""
@@ -89,6 +130,13 @@ def parse_scrim(match_id: str, stats: List[dict]) -> dict:
         sides = {side: [p for p in stats if p["TEAM"] == team] for team, side in SIDES.items()}
         if len(stats) != 10 or any(len(players) != 5 for players in sides.values()):
             raise RejectedReplay("Only 5v5 games count as scrims.")
+        # The replay does not name its map, but only Summoner's Rift has a jungle.
+        if sum(int(p["NEUTRAL_MINIONS_KILLED"]) for p in stats) == 0:
+            raise RejectedReplay("This looks like ARAM. Only Summoner's Rift games count as scrims, "
+                                 "so it was not saved.")
+        # Bots have no account of their own.
+        if len({p["PUUID"] for p in stats if str(p["PUUID"]).strip("0-")}) != 10:
+            raise RejectedReplay("This game has bots in it, so it does not count as a scrim.")
         winners = [side for side, players in sides.items() if all(p["WIN"] == "Win" for p in players)]
         duration = int(stats[0]["TIME_PLAYED"])
         if duration < MIN_SECONDS or len(winners) != 1:
@@ -159,7 +207,7 @@ def check_is_custom(match_id: str) -> None:
         # Lobbies made with a tournament code are the one kind of custom Riot returns.
         if response.json()["info"].get("tournamentCode"):
             return
-        raise RejectedReplay("Riot lists this as a matchmade game, not a custom lobby, so it does not count.")
+        raise RejectedReplay("This is a normal or ranked game, not a custom lobby, so it was not saved as a scrim.")
     # Saving it anyway could put ranked games in the scrim history.
     logger.error(f"Riot API returned {status} for {match_id}")
     raise RejectedReplay("Could not check with Riot that this was a custom lobby, so it was not saved. "
@@ -209,7 +257,16 @@ def fetch_scrims(db_connection: object) -> List[dict]:
             "SELECT match_id, duration_seconds, winner, teams, uploaded_at FROM public.scrims")).mappings()]
         players = [dict(row) for row in connection.execute(text("""
             SELECT match_id, puuid, riot_name, team, won, champion, kills, deaths, assists,
-                   cs, damage, damage_share, seconds_dead
+                   cs, damage, damage_share, seconds_dead,
+                   raw_stats->>'TEAM_POSITION' AS position,
+                   (raw_stats->>'GOLD_EARNED')::int AS gold,
+                   (raw_stats->>'TOTAL_DAMAGE_DEALT_TO_TURRETS')::int AS turret_damage,
+                   (raw_stats->>'TOTAL_DAMAGE_DEALT_TO_EPIC_MONSTERS')::int AS epic_damage,
+                   (raw_stats->>'NEUTRAL_MINIONS_KILLED_ENEMY_JUNGLE')::int AS enemy_jungle,
+                   (raw_stats->>'VISION_SCORE')::int AS vision,
+                   (raw_stats->>'WARD_KILLED')::int AS wards_cleared,
+                   (raw_stats->>'VISION_WARDS_BOUGHT_IN_GAME')::int AS control_wards,
+                   (raw_stats->>'TIME_CCING_OTHERS')::int AS crowd_control
             FROM public.scrim_players
         """)).mappings()]
     by_match: Dict[str, List[dict]] = {}
@@ -317,6 +374,46 @@ def player_summaries(scrims: List[dict]) -> List[dict]:
     return sorted(summaries, key=lambda s: (-s["games"], -s["win_rate"], -s["kda"], s["name"].lower()))
 
 
+def role_rankings(scrims: List[dict]) -> Dict[str, List[dict]]:
+    """Per role, everyone with enough games in it, against the opponents they faced there.
+
+    Best win rate first. `scrims` is newest first.
+    """
+    games: Dict[str, Dict[str, List[dict]]] = {role: {} for role in ROLES.values()}
+    faced: Dict[str, Dict[str, List[dict]]] = {role: {} for role in ROLES.values()}
+    for scrim in scrims:
+        players = [{**p, "minutes": scrim["duration_seconds"] / 60, "team_kills": scrim["teams"][p["team"]]["kills"]}
+                   for p in scrim["players"] if is_visible(p) and p["position"] in ROLES]
+        for player in players:
+            role = ROLES[player["position"]]
+            games[role].setdefault(player["puuid"], []).append(player)
+            faced[role].setdefault(player["puuid"], []).extend(
+                p for p in players if p["position"] == player["position"] and p["team"] != player["team"])
+
+    def average(played: List[dict], value, show: str) -> Optional[str]:
+        # None when every opponent opted out.
+        return SHOW[show](sum(map(value, played)) / len(played)) if played else None
+
+    rankings = {}
+    for role, by_player in games.items():
+        rows = []
+        for puuid, played in by_player.items():
+            if len(played) < MIN_ROLE_GAMES:
+                continue
+            wins = sum(game["won"] for game in played)
+            rows.append({
+                "name": played[0]["riot_name"],
+                "wins": wins,
+                "losses": len(played) - wins,
+                "win_rate": round(100 * wins / len(played)),
+                "stats": [{"label": label, "value": average(played, value, show),
+                           "opponents": average(faced[role][puuid], value, show)}
+                          for label, value, show in ROLE_STATS[role]],
+            })
+        rankings[role] = sorted(rows, key=lambda r: (-r["win_rate"], -r["wins"], r["name"].lower()))
+    return rankings
+
+
 def write_snapshot(db_connection: object) -> None:
     scrims = fetch_scrims(db_connection)
     _, timestamp = get_current_date_time()
@@ -325,6 +422,8 @@ def write_snapshot(db_connection: object) -> None:
         "total": len(scrims),
         "recent": [scoreboard(scrim) for scrim in scrims[:RECENT_GAMES]],
         "players": player_summaries(scrims),
+        "roles": role_rankings(scrims),
+        "min_role_games": MIN_ROLE_GAMES,
         "links": fetch_links(db_connection),
     }
     path = os.path.join(config.DATA_DIR, "scrims", "latest.json")

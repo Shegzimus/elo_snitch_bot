@@ -65,6 +65,12 @@ const COMMANDS = {
         render: scrimFormat.formatScrimStats,
         missing: 'No scrim data available!',
     },
+    // !scrims top, !scrims jungle and so on.
+    ...Object.fromEntries(Object.keys(scrimFormat.ROLE_TITLES).map((role) => [`!scrims ${role}`, {
+        source: 'scrims',
+        render: (data, now) => scrimFormat.formatScrimRole(role, data, now),
+        missing: 'No scrim data available!',
+    }])),
     // No source: the help text does not depend on pipeline output.
     '!help': {
         render: format.formatHelp,
