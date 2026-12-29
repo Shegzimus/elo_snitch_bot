@@ -89,4 +89,36 @@ function formatScrimStats(data, now = new Date()) {
         `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
 }
 
-module.exports = { formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats };
+const HOW_TO_LINK = 'Send !link followed by your Riot ID, for example: !link YourName#EUW';
+
+/** The record of whoever asked, found through their !link. */
+function formatOwnScrimStats(data, now = new Date(), sender = null) {
+    const link = data.links?.[sender];
+    if (!link) {
+        return `I don't know your League account yet.\n${HOW_TO_LINK}`;
+    }
+    const player = link.puuid && data.players.find(({ puuid }) => puuid === link.puuid);
+    if (!player) {
+        return `No scrims saved for ${link.name} yet.`;
+    }
+    return `*${player.name.toUpperCase()} IN SCRIMS SINCE ${player.since}*\n\n` +
+        `*Record:* ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
+        `*KDA:* ${player.kda.toFixed(2)}\n` +
+        `*Damage:* ${percent(player.damage_share)} of the team\n` +
+        `*CS:* ${player.cs_per_minute.toFixed(1)} per minute\n${updatedLine(data.timestamp, now)}`;
+}
+
+/** The answer to !link and !unlink, given the result links.py printed. */
+function formatLink(result) {
+    if (result.status === 'linked') {
+        return `Your WhatsApp is now linked to ${result.name}. Send !scrimstats to see your scrims.`;
+    }
+    if (result.status === 'unlinked') {
+        return `${result.name} is no longer linked.`;
+    }
+    return result.reason;
+}
+
+module.exports = {
+    HOW_TO_LINK, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+};

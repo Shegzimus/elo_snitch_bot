@@ -6,16 +6,18 @@ The database tests need TEST_DATABASE_URL, like test_history_queries.py.
 import json
 import os
 import struct
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
 
+import links
 import scrims
 from scrims import (RejectedReplay, check_is_custom, fetch_scrims, import_replay, match_id_from,
                     parse_scrim, player_summaries, read_stats, scoreboard)
 
-SQL = Path(__file__).parents[1] / "sql/migrations/004_create_scrims.sql"
+MIGRATIONS = Path(__file__).parents[1] / "sql/migrations"
 NAME = "EUW1-8089499538.rofl"
 
 
@@ -130,15 +132,17 @@ def test_summary_adds_up_every_scrim_of_a_person():
     newer = parse_scrim("EUW1_2", lobby({0: {"RIOT_ID_GAME_NAME": "New name", "CHAMPIONS_KILLED": "0"}}))
     older = parse_scrim("EUW1_1", lobby({0: {"WIN": "Win", "TEAM": "200", "SKIN": "Ahri"},
                                          5: {"WIN": "Fail", "TEAM": "100"}}))
+    # The older game was uploaded later, as with a backlog.
+    newer["uploaded_at"], older["uploaded_at"] = datetime(2026, 12, 29), datetime(2027, 1, 3)
     summary = next(s for s in player_summaries([newer, older]) if s["name"] == "New name")
-    assert summary == {"name": "New name", "games": 2, "wins": 1, "losses": 1, "win_rate": 50, "kda": 1.5,
+    assert summary == {"puuid": "id0", "name": "New name", "since": "2026/12/29", "games": 2, "wins": 1, "losses": 1, "win_rate": 50, "kda": 1.5,
                        "damage_share": 0.2, "cs_per_minute": 6.0,
                        "champions": [{"name": "Lux", "games": 1}, {"name": "Ahri", "games": 1}]}
 
 
 def test_opted_out_players_are_not_shown(monkeypatch):
     monkeypatch.setattr(scrims, "OPTED_OUT", {"p0"})
-    scrim = parse_scrim("EUW1_1", lobby())
+    scrim = {**parse_scrim("EUW1_1", lobby()), "uploaded_at": datetime(2026, 12, 29)}
     assert len(scoreboard(scrim)["players"]) == 9 and scoreboard(scrim)["teams"]["blue"]["kills"] == 20
     assert "P0" not in [s["name"] for s in player_summaries([scrim])]
 
@@ -152,9 +156,10 @@ def engine(monkeypatch, tmp_path):
         pytest.skip("TEST_DATABASE_URL not set")
     engine = create_engine(url)
     with engine.begin() as connection:
-        connection.execute(text("DROP TABLE IF EXISTS scrim_players, scrims"))
+        connection.execute(text("DROP TABLE IF EXISTS links, scrim_players, scrims"))
         for _ in range(2):  # Re-runnable.
-            connection.execute(text(SQL.read_text()))
+            for name in ("004_create_scrims.sql", "005_create_links.sql"):
+                connection.execute(text((MIGRATIONS / name).read_text()))
     monkeypatch.setattr(scrims.config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(scrims, "check_is_custom", lambda match_id: None)
     yield engine
@@ -170,6 +175,7 @@ def test_one_game_counts_once_however_it_is_uploaded(engine, tmp_path):
         assert import_replay(engine, path, name) == {"status": "duplicate", "match_id": "EUW1_8089499538"}
 
     snapshot = json.loads((tmp_path / "data/scrims/latest.json").read_text())
+    assert {s["since"] for s in snapshot["players"]} == {datetime.now().strftime("%Y/%m/%d")}
     assert snapshot["total"] == 1 and {s["games"] for s in snapshot["players"]} == {1}
 
 
@@ -193,3 +199,100 @@ def test_full_stats_are_kept_except_for_opted_out_players(engine, tmp_path, monk
         rows = connection.execute(text("SELECT puuid, raw_stats FROM scrim_players ORDER BY puuid")).all()
     assert [row.puuid for row in rows] == [f"id{n}" for n in range(1, 10)]
     assert rows[0].raw_stats == player(1)
+
+
+# --- links ---------------------------------------------------------------------
+
+ME, YOU = "111@lid", "222@lid"
+
+
+@pytest.fixture
+def riot(monkeypatch):
+    """Riot's account lookup. Set `riot.status`, and see in `riot.urls` what was asked."""
+    class Riot:
+        status, urls = 200, []
+
+        def get(self, url, **kwargs):
+            self.urls.append(url)
+            self.status_code = self.status
+            return self
+
+        def json(self):
+            return {"gameName": "Late Comer", "tagLine": "EUW"}
+    fake = Riot()
+    fake.urls = []
+    monkeypatch.setattr(links.requests, "get", fake.get)
+    monkeypatch.setattr(links.config, "riot_headers", dict)
+    return fake
+
+
+def upload(engine, tmp_path, number=8089499538, changes=None):
+    assert import_replay(engine, write_replay(tmp_path / "a", lobby(changes)), f"EUW1-{number}.rofl")["status"] == "saved"
+
+
+def snapshot_links(tmp_path):
+    return json.loads((tmp_path / "data/scrims/latest.json").read_text())["links"]
+
+
+def test_riot_id_needs_a_name_and_a_tag():
+    assert links.parse_riot_id(" Lord Loyesco # EUW\u2069") == ("Lord Loyesco", "EUW")
+    for riot_id in ("", "Shegz", "#EUW", "Shegz#", "#"):
+        with pytest.raises(links.RejectedLink, match="full Riot ID"):
+            links.parse_riot_id(riot_id)
+
+
+def test_linking_a_scrim_player_needs_no_riot_request(engine, tmp_path, riot):
+    upload(engine, tmp_path)
+    assert links.run(engine, "link", ME, "p3#euw") == {"status": "linked", "name": "P3#EUW"}
+    assert snapshot_links(tmp_path) == {ME: {"name": "P3", "puuid": "id3"}}
+    assert riot.urls == []
+
+
+def test_linking_before_the_first_scrim_works_once_one_is_stored(engine, tmp_path, riot):
+    assert links.run(engine, "link", ME, "late comer#euw")["name"] == "Late Comer#EUW"
+    assert riot.urls[0].endswith("/by-riot-id/late%20comer/euw")
+    assert snapshot_links(tmp_path) == {ME: {"name": "Late Comer", "puuid": None}}
+    upload(engine, tmp_path, changes={3: {"RIOT_ID_GAME_NAME": "Late Comer"}})
+    assert snapshot_links(tmp_path)[ME]["puuid"] == "id3"
+
+
+def test_a_link_survives_a_name_change_and_blocks_a_second_claim(engine, tmp_path, riot):
+    upload(engine, tmp_path, 1000001)
+    links.run(engine, "link", ME, "P3#EUW")
+    upload(engine, tmp_path, 1000002, {3: {"RIOT_ID_GAME_NAME": "Renamed", "GOLD_EARNED": "1"}})
+    assert snapshot_links(tmp_path)[ME]["puuid"] == "id3"
+    for riot_id in ("P3#EUW", "Renamed#EUW"):
+        assert "already linked" in links.run(engine, "link", YOU, riot_id)["reason"]
+    assert links.run(engine, "link", ME, "Renamed#EUW")["status"] == "linked"
+
+
+def test_relinking_replaces_and_frees_the_old_account(engine, tmp_path, riot):
+    upload(engine, tmp_path)
+    links.run(engine, "link", ME, "P3#EUW")
+    links.run(engine, "link", ME, "P4#EUW")
+    assert links.run(engine, "link", YOU, "P3#EUW")["status"] == "linked"
+    assert {k: v["puuid"] for k, v in snapshot_links(tmp_path).items()} == {ME: "id4", YOU: "id3"}
+
+
+def test_a_claim_is_refused_without_any_scrims(engine, riot):
+    links.run(engine, "link", ME, "Late Comer#EUW")
+    assert "already linked" in links.run(engine, "link", YOU, "late comer#euw")["reason"]
+
+
+@pytest.mark.parametrize("status, reason", [(404, "no account called"), (401, "expired"), (503, "expired")])
+def test_unknown_accounts_are_not_linked(engine, riot, status, reason):
+    riot.status = status
+    assert reason in links.run(engine, "link", ME, "Nobody#EUW")["reason"]
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM links")).scalar() == 0
+
+
+def test_unlinking(engine, tmp_path, riot):
+    upload(engine, tmp_path)
+    links.run(engine, "link", ME, "P3#EUW")
+    assert "not linked" in links.run(engine, "unlink", YOU)["reason"]
+    assert links.run(engine, "unlink", ME) == {"status": "unlinked", "name": "P3#EUW"}
+    assert snapshot_links(tmp_path) == {}
+    links.run(engine, "link", YOU, "P3#EUW")
+    assert links.run(engine, "unlink-account", "p3#euw")["status"] == "unlinked"
+    assert "Nobody is linked" in links.run(engine, "unlink-account", "p3#euw")["reason"]

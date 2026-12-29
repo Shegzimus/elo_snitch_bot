@@ -57,6 +57,11 @@ const COMMANDS = {
     },
     '!scrimstats': {
         source: 'scrims',
+        render: scrimFormat.formatOwnScrimStats,
+        missing: 'No scrim data available!',
+    },
+    '!scrimstats all': {
+        source: 'scrims',
         render: scrimFormat.formatScrimStats,
         missing: 'No scrim data available!',
     },
@@ -69,10 +74,12 @@ const COMMANDS = {
 /**
  * Render a command's reply, or null if the name is not a command.
  *
+ * `sender` is the WhatsApp id of who asked, for replies about themselves.
+ *
  * Dependencies are injectable so the table can be exercised without a
  * filesystem or a real clock.
  */
-async function runCommand(name, { read = readLatest, now = new Date() } = {}) {
+async function runCommand(name, { read = readLatest, now = new Date(), sender = null } = {}) {
     const command = COMMANDS[name];
     if (!command) {
         return null;
@@ -84,7 +91,7 @@ async function runCommand(name, { read = readLatest, now = new Date() } = {}) {
     if (!data) {
         return command.missing;
     }
-    return command.render(data, now);
+    return command.render(data, now, sender);
 }
 
 /**

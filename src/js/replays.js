@@ -3,16 +3,13 @@
  * hand it to scrims.py, and pass on the result.
  */
 
-const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const { promisify } = require('util');
 
-const SCRIPT = path.resolve(__dirname, '../python/scrims.py');
-const PYTHON = process.env.PYTHON_BIN || 'python3';
+const { runScript } = require('./python');
 
 // Replays are about 20 MB.
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -29,14 +26,12 @@ function limitBytes(max) {
 }
 
 /** Store a replay from a readable stream. Resolves to the object scrims.py prints. */
-async function importReplay(stream, fileName, { python = PYTHON, script = SCRIPT, max = MAX_BYTES } = {}) {
+async function importReplay(stream, fileName, { script = 'scrims.py', max = MAX_BYTES, ...options } = {}) {
     const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'replay-'));
     try {
         const file = path.join(folder, 'replay.rofl');
         await pipeline(stream, limitBytes(max), fs.createWriteStream(file));
-        // No shell, so the sender's file name cannot be read as a command.
-        const { stdout } = await promisify(execFile)(python, [script, file, fileName], { timeout: 90000 });
-        return JSON.parse(stdout);
+        return await runScript(script, [file, fileName], options);
     } finally {
         await fs.promises.rm(folder, { recursive: true, force: true });
     }

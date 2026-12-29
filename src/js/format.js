@@ -10,7 +10,7 @@ const { feederComment } = require('./feeder_comments');
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
 const COMMAND_NAMES = [
-    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!scrims', '!scrimstats', '!help',
+    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!scrims', '!scrimstats', '!scrimstats all', '!help',
 ];
 
 /**
@@ -24,8 +24,17 @@ function parseCommand(body) {
     if (typeof body !== 'string') {
         return null;
     }
-    const candidate = body.trim().toLowerCase();
+    const candidate = body.trim().toLowerCase().replace(/\s+/g, ' ');
     return COMMAND_NAMES.includes(candidate) ? candidate : null;
+}
+
+/**
+ * Read "!link Name#TAG" or "!unlink", or null for anything else. These are the
+ * only commands with free text after them.
+ */
+function parseLink(body) {
+    const found = typeof body === 'string' && /^!(link|unlink)(?:\s+(.+))?$/i.exec(body.trim());
+    return found ? { action: found[1].toLowerCase(), riotId: found[2] ?? '' } : null;
 }
 
 // Written by elo_tracker.py's get_current_date_time() as
@@ -292,8 +301,14 @@ _Ranked games, last 7 days unless noted_
 *Scrims*
 _SR only_
 !scrims - The latest scrims
-!scrimstats - Everyone's record in scrims
+!scrimstats - Your own record in scrims
+!scrimstats all - Everyone's record in scrims
 _To add a scrim, send its .rofl replay here as a document and keep the original file name._
+
+*Your account*
+_Needed once, for your own !scrimstats_
+!link Name#TAG - Link your WhatsApp to your Riot ID
+!unlink - Remove the link
 
 *Other*
 !help - This message`;
@@ -314,6 +329,7 @@ module.exports = {
     formatWinrate,
     numbered,
     parseCommand,
+    parseLink,
     parseTimestamp,
     plural,
     updatedLine,
