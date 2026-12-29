@@ -277,7 +277,6 @@ function formatHelp() {
     return `*ELO SNITCH BOT*
 
 *Ranked*
-_Updated every hour_
 !elocheck - Everyone's ELO change in the last 12 hours
 !topelo - Top 10 highest ranked players
 !winrate - Solo/duo win rates
@@ -291,7 +290,7 @@ _Ranked games, last 7 days unless noted_
 !feeders - Worst KDAs _(last 24 hours)_
 
 *Scrims*
-_Custom 5v5 lobbies_
+_SR only_
 !scrims - The latest scrims
 !scrimstats - Everyone's record in scrims
 _To add a scrim, send its .rofl replay here as a document and keep the original file name._
