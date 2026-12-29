@@ -13,8 +13,10 @@ const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
 const { formatHelp, parseCommand } = require('./format');
+const { MAX_BYTES, createQueue, importReplay } = require('./replays');
+const { formatImport } = require('./scrim_format');
 const {
-    isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets,
+    isIgnoredChat, messageText, reconnectDelay, replayDocument, withoutMessageSecrets,
 } = require('./whatsapp');
 
 // Paths resolve from this file, not the CWD, so the bot can start from anywhere.
@@ -50,6 +52,9 @@ if (!fsSync.existsSync(AUTH_DIR)) {
 }
 
 const limiter = createRateLimiter({ windowMs: 60000, max: 5 });
+
+// Not rate limited like commands: people send a whole evening of scrims at once.
+const replays = createQueue(30);
 
 // Baileys logs protocol chatter at info; its errors are still worth seeing.
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'error' });
@@ -126,12 +131,49 @@ function onClose(error) {
     setTimeout(() => connect().catch(fatal), delay);
 }
 
+/** Store an uploaded replay and answer with its scoreboard. */
+async function handleReplay(sock, message, { fileName, size }) {
+    const reply = (text) => sock.sendMessage(GROUP_ID, { text }, { quoted: message });
+    if (size > MAX_BYTES) {
+        await reply(`That replay is too big. The limit is ${MAX_BYTES / 1024 / 1024} MB.`);
+        return;
+    }
+
+    console.log(`Replay ${JSON.stringify(fileName)} received`);
+    const result = replays.add(async () => {
+        const { downloadMediaMessage } = await import('baileys');
+        const stream = await downloadMediaMessage(message, 'stream', {}, {
+            logger, reuploadRequest: sock.updateMediaMessage,
+        });
+        return importReplay(stream, fileName);
+    });
+    if (!result) {
+        await reply('Too many replays are waiting. Send this one again in a few minutes.');
+        return;
+    }
+
+    let answer;
+    try {
+        answer = formatImport(await result);
+    } catch (error) {
+        console.error(`Replay ${JSON.stringify(fileName)} failed:`, error);
+        answer = 'Could not save this replay. Try sending it again shortly.';
+    }
+    await reply(answer);
+}
+
 /**
  * Answer a message if it is a command in the configured group. Commands typed
  * from the linked account itself count too, which is how you test your own bot.
  */
 async function handleMessage(sock, message) {
     if (message.key.remoteJid !== GROUP_ID) {
+        return;
+    }
+
+    const replay = replayDocument(message);
+    if (replay) {
+        await handleReplay(sock, message, replay);
         return;
     }
 

@@ -71,13 +71,16 @@ elo_snitch_bot/
 │   │   ├── elo_check.py       # ELO checking
 │   │   ├── elo_tracker.py     # ELO tracking and reporting
 │   │   ├── weekly_stats.py    # Weekly leaderboards and streaks
-│   │   └── match_history.py   # Recent games and worst KDAs
+│   │   ├── match_history.py   # Recent games and worst KDAs
+│   │   └── scrims.py          # Custom-lobby scrims from replay files
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
 │       ├── whatsapp.js        # Message text and reconnect rules (pure, tested)
 │       ├── format.js          # Report formatting (pure, tested)
 │       ├── feeder_comments.js # The !feeders jokes, by KDA
+│       ├── scrim_format.js    # Scrim messages (pure, tested)
+│       ├── replays.js         # Uploaded replays: download, store, clean up
 │       └── data.js            # Reads the pipeline's latest.json
 ├── .env                  # Environment variables (repo root, for docker-compose)
 ├── Dockerfile            # Docker configuration
@@ -109,10 +112,12 @@ docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   < sql/migrations/001_verify.sql
 ```
-   Then create the table `!feeders` needs:
+   Then create the tables `!feeders` and the scrim commands need:
 ```bash
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/003_create_matches.sql
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/004_create_scrims.sql
 ```
 5. Start the WhatsApp bot (from the repo root) — see [WhatsApp Bot](#whatsapp-bot)
    for the first-run QR pairing:
@@ -160,6 +165,8 @@ in direct messages.
 | `!climbers` | The biggest LP gains of the last 7 days, per queue |
 | `!grind` | Who played the most ranked games in the last 7 days |
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
+| `!scrims` | The five most recent scrims |
+| `!scrimstats` | Each person's record over every scrim: wins, KDA, damage share, CS and champions |
 | `!help` | The command list |
 
 Each report ends with when the pipeline last ran, in both absolute and relative
@@ -170,6 +177,19 @@ at least once**.
 Commands are rate limited to 5 per user per minute. Exceeding it is ignored
 silently rather than answered, so a flood is not amplified into a reply per
 message.
+
+### Scrims
+
+Riot's API does not return custom lobbies, so scrims come from replay files. Send
+the `.rofl` to the group as a document, with its original file name, and the bot
+stores the game and replies with a scoreboard.
+
+- Each game counts once, however many people upload it or rename the file.
+- Matchmade games, remakes and anything but 5v5 are refused. Checking for
+  matchmade games needs a working Riot key.
+- Replays carry no date. Scrims are ordered by Riot's game number.
+- To leave someone out, add their Riot name in lower case to `OPTED_OUT` in
+  `src/python/scrims.py`.
 
 ### Tests
 
@@ -191,6 +211,7 @@ The bot runs hourly (via cron or systemd timer) and executes the following tasks
 4. `elo_tracker.py` - Track and report ELO changes
 5. `weekly_stats.py` - Weekly leaderboards and streaks
 6. `match_history.py` - Store recent ranked games and find the worst KDAs
+7. `scrims.py` - Refresh the scrim reports
 
 ## Scheduling the Pipeline
 
@@ -275,6 +296,7 @@ the migrations to it from your machine:
 psql "$NEON_URL" -f sql/migrations/001_consolidate_players.sql
 psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 psql "$NEON_URL" -f sql/migrations/003_create_matches.sql
+psql "$NEON_URL" -f sql/migrations/004_create_scrims.sql
 ```
 
 Then create the app and its volume. The volume must be in

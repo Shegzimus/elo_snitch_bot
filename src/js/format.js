@@ -10,7 +10,7 @@ const { feederComment } = require('./feeder_comments');
 // silence: the bot shares a group with real conversation, so replying to
 // non-commands turns it into a nuisance.
 const COMMAND_NAMES = [
-    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!help',
+    '!elocheck', '!winrate', '!topelo', '!streak', '!wanted', '!climbers', '!grind', '!feeders', '!scrims', '!scrimstats', '!help',
 ];
 
 /**
@@ -284,7 +284,10 @@ function formatHelp() {
         '!climbers - Biggest LP gains of the week\n' +
         '!grind - Most games played this week\n' +
         '!feeders - Worst KDAs of the last 24 hours\n' +
-        '!help - This message';
+        '!scrims - The latest custom-lobby scrims\n' +
+        '!scrimstats - Everyone\'s record in scrims\n' +
+        '!help - This message\n\n' +
+        'To add a scrim, send its .rofl replay here as a document.';
 }
 
 module.exports = {
@@ -300,7 +303,10 @@ module.exports = {
     formatTopElo,
     formatWanted,
     formatWinrate,
+    numbered,
     parseCommand,
     parseTimestamp,
+    plural,
+    updatedLine,
     updatedLine,
 };

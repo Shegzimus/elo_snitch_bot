@@ -7,6 +7,7 @@
 
 const { readLatest } = require('./data');
 const format = require('./format');
+const scrimFormat = require('./scrim_format');
 
 const COMMANDS = {
     '!topelo': {
@@ -48,6 +49,16 @@ const COMMANDS = {
         source: 'feeders',
         render: format.formatFeeders,
         missing: 'No match data available!',
+    },
+    '!scrims': {
+        source: 'scrims',
+        render: scrimFormat.formatScrims,
+        missing: 'No scrim data available!',
+    },
+    '!scrimstats': {
+        source: 'scrims',
+        render: scrimFormat.formatScrimStats,
+        missing: 'No scrim data available!',
     },
     // No source: the help text does not depend on pipeline output.
     '!help': {

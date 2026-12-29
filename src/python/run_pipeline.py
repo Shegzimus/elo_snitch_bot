@@ -22,6 +22,7 @@ def run_pipeline():
         "elo_tracker.py",
         "weekly_stats.py",
         "match_history.py",
+        "scrims.py",
     ]
 
     script_dir = Path(__file__).parent

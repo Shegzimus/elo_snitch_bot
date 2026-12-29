@@ -15,9 +15,10 @@ const FEEDER_COMMENTS = [
             'Life in prison, no parole',
             'The enemy team sent a thank-you card',
             'Uninstall the game, then the OS',
-            'Riot owes the whole team a refund',
+            'Riot owes your team an apology',
             'An AFK would have helped more',
             'EFCC has been informed',
+            'SWAT is on the way, don\'t resist',
         ],
     },
     {
@@ -39,7 +40,7 @@ const FEEDER_COMMENTS = [
             'Licence to play ranked: suspended',
             'Sentenced to 50 normal games',
             'The enemy carry says thanks',
-            'Worth more gold than a cannon minion',
+            'Worth less gold than a cannon minion',
         ],
     },
     {
