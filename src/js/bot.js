@@ -14,7 +14,7 @@ const path = require('path');
 const { createRateLimiter, runCommand } = require('./commands');
 const { formatHelp, parseCommand } = require('./format');
 const { MAX_BYTES, createQueue, importReplay } = require('./replays');
-const { formatImport } = require('./scrim_format');
+const { formatImport, formatReceived } = require('./scrim_format');
 const {
     isIgnoredChat, messageText, reconnectDelay, replayDocument, withoutMessageSecrets,
 } = require('./whatsapp');
@@ -140,6 +140,7 @@ async function handleReplay(sock, message, { fileName, size }) {
     }
 
     console.log(`Replay ${JSON.stringify(fileName)} received`);
+    const ahead = replays.length;
     const result = replays.add(async () => {
         const { downloadMediaMessage } = await import('baileys');
         const stream = await downloadMediaMessage(message, 'stream', {}, {
@@ -150,6 +151,13 @@ async function handleReplay(sock, message, { fileName, size }) {
     if (!result) {
         await reply('Too many replays are waiting. Send this one again in a few minutes.');
         return;
+    }
+
+    try {
+        await reply(formatReceived(ahead));
+    } catch (error) {
+        // Only a courtesy: the replay is already being processed.
+        console.error('Could not confirm a replay:', error.message);
     }
 
     let answer;

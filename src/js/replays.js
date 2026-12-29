@@ -44,12 +44,16 @@ async function importReplay(stream, fileName, { python = PYTHON, script = SCRIPT
 
 /**
  * Runs tasks one at a time, so a backlog sent at once does not fill the memory
- * or the disk. `add` returns null when too many are already waiting.
+ * or the disk. `add` returns null when too many are already waiting. `length`
+ * includes the task that is running.
  */
 function createQueue(max) {
     let waiting = 0;
     let last = Promise.resolve();
     return {
+        get length() {
+            return waiting;
+        },
         add(task) {
             if (waiting >= max) {
                 return null;

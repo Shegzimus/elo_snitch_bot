@@ -9,7 +9,7 @@ const { Readable } = require('stream');
 
 const { runCommand } = require('../../src/js/commands');
 const { createQueue, importReplay } = require('../../src/js/replays');
-const { formatImport, formatScoreboard, formatScrims, formatScrimStats } = require('../../src/js/scrim_format');
+const { formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats } = require('../../src/js/scrim_format');
 const { replayDocument } = require('../../src/js/whatsapp');
 
 const STAMP = '2026-08-08_21-32-50';
@@ -56,6 +56,12 @@ test('formatScoreboard puts the winner first and names the highlights', () => {
     assert.strictEqual(formatScoreboard(scrim), message);
     assert.doesNotMatch(formatScoreboard({ ...scrim, feeder: null }), /\*Feeder:/);
     assert.doesNotMatch(formatScoreboard({ ...scrim, players: [], best: null, feeder: null }), /undefined|Best KDA/);
+});
+
+test('formatReceived says how many replays are ahead', () => {
+    assert.match(formatReceived(0), /received\. Processing it now/);
+    assert.match(formatReceived(1), /after 1 other replay\./);
+    assert.match(formatReceived(4), /after 4 other replays\./);
 });
 
 test('formatImport explains duplicates and refusals', () => {
@@ -108,10 +114,12 @@ test('the queue runs one task at a time, survives a failure and refuses overflow
     };
     const first = queue.add(task('a', true));
     const second = queue.add(task('b'));
+    assert.strictEqual(queue.length, 2);
     assert.strictEqual(queue.add(task('c')), null);
     await assert.rejects(first);
     await second;
     assert.deepStrictEqual(events, ['a start', 'a end', 'b start', 'b end']);
     await queue.add(task('d'));
     assert.strictEqual(events.at(-1), 'd end');
+    assert.strictEqual(queue.length, 0);
 });

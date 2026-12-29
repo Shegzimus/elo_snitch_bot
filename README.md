@@ -181,8 +181,8 @@ message.
 ### Scrims
 
 Riot's API does not return custom lobbies, so scrims come from replay files. Send
-the `.rofl` to the group as a document, with its original file name, and the bot
-stores the game and replies with a scoreboard.
+the `.rofl` to the group as a document, with its original file name. The bot
+confirms it, stores the game and replies with a scoreboard.
 
 - Each game counts once, however many people upload it or rename the file.
 - Matchmade games, remakes and anything but 5v5 are refused. Checking for
