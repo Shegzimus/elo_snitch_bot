@@ -36,6 +36,19 @@ function replayDocument(message) {
 }
 
 /**
+ * Who sent a message, as WhatsApp's anonymous "@lid", or null if unknown.
+ *
+ * `own` is the bot account's id: messages typed on that account name no sender.
+ * The part after the colon is the device, which differs between someone's phone
+ * and their WhatsApp Web.
+ */
+function senderId(message, own) {
+    const { fromMe, participant, participantAlt } = message.key;
+    const id = (fromMe ? [own] : [participant, participantAlt]).find((jid) => /@lid$/.test(jid ?? ''));
+    return id ? id.replace(/:\d+(?=@)/, '') : null;
+}
+
+/**
  * How long to wait before reconnecting, or null when the session is dead and
  * only a new QR scan will help.
  *
@@ -75,4 +88,6 @@ function isIgnoredChat(jid, groupId) {
     return jid !== groupId && /@(g\.us|broadcast|newsletter)$/.test(jid);
 }
 
-module.exports = { MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, replayDocument, withoutMessageSecrets };
+module.exports = {
+    MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
+};

@@ -72,7 +72,8 @@ elo_snitch_bot/
 │   │   ├── elo_tracker.py     # ELO tracking and reporting
 │   │   ├── weekly_stats.py    # Weekly leaderboards and streaks
 │   │   ├── match_history.py   # Recent games and worst KDAs
-│   │   └── scrims.py          # Custom-lobby scrims from replay files
+│   │   ├── scrims.py          # Custom-lobby scrims from replay files
+│   │   └── links.py           # Which League account belongs to which WhatsApp
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
 │       ├── commands.js        # Command table and rate limiting
@@ -80,6 +81,7 @@ elo_snitch_bot/
 │       ├── format.js          # Report formatting (pure, tested)
 │       ├── feeder_comments.js # The !feeders jokes, by KDA
 │       ├── scrim_format.js    # Scrim messages (pure, tested)
+│       ├── python.js          # Running the Python scripts from the bot
 │       ├── replays.js         # Uploaded replays: download, store, clean up
 │       └── data.js            # Reads the pipeline's latest.json
 ├── .env                  # Environment variables (repo root, for docker-compose)
@@ -118,6 +120,8 @@ docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/003_create_matches.sql
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/004_create_scrims.sql
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/005_create_links.sql
 ```
 5. Start the WhatsApp bot (from the repo root) — see [WhatsApp Bot](#whatsapp-bot)
    for the first-run QR pairing:
@@ -166,7 +170,10 @@ in direct messages.
 | `!grind` | Who played the most ranked games in the last 7 days |
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!scrims` | The five most recent scrims |
-| `!scrimstats` | Each person's record over every scrim: wins, KDA, damage share and CS |
+| `!scrimstats` | Your own record since the first upload you appear in: wins, KDA, damage share and CS |
+| `!scrimstats all` | The same for everyone |
+| `!link Name#TAG` | Link your WhatsApp to your Riot ID, which `!scrimstats` needs |
+| `!unlink` | Remove your link. The account the bot runs on can remove anyone's with `!unlink Name#TAG` |
 | `!help` | The command list |
 
 Each report ends with when the pipeline last ran, in both absolute and relative
@@ -297,6 +304,7 @@ psql "$NEON_URL" -f sql/migrations/001_consolidate_players.sql
 psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 psql "$NEON_URL" -f sql/migrations/003_create_matches.sql
 psql "$NEON_URL" -f sql/migrations/004_create_scrims.sql
+psql "$NEON_URL" -f sql/migrations/005_create_links.sql
 ```
 
 Then create the app and its volume. The volume must be in

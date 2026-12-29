@@ -9,8 +9,10 @@ const { Readable } = require('stream');
 
 const { runCommand } = require('../../src/js/commands');
 const { createQueue, importReplay } = require('../../src/js/replays');
-const { formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats } = require('../../src/js/scrim_format');
-const { replayDocument } = require('../../src/js/whatsapp');
+const {
+    formatImport, formatLink, formatOwnScrimStats, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+} = require('../../src/js/scrim_format');
+const { replayDocument, senderId } = require('../../src/js/whatsapp');
 
 const STAMP = '2026-08-08_21-32-50';
 const NOW = new Date(2026, 7, 8, 21, 32, 50);
@@ -33,7 +35,7 @@ const scrim = {
 const data = {
     timestamp: STAMP, total: 7, recent: [scrim],
     players: [{
-        name: 'Carry', games: 3, wins: 2, losses: 1, win_rate: 67, kda: 2.88, damage_share: 0.41,
+        puuid: 'id-carry', name: 'Carry', since: '2026/08/01', games: 3, wins: 2, losses: 1, win_rate: 67, kda: 2.88, damage_share: 0.41,
         cs_per_minute: 8.1, champions: [{ name: 'Sivir', games: 2 }, { name: 'Zeri', games: 1 }],
     }],
 };
@@ -70,12 +72,12 @@ test('formatImport explains duplicates and refusals', () => {
     assert.strictEqual(formatImport({ status: 'rejected', reason: 'Because.' }), 'Because.');
 });
 
-test('!scrims and !scrimstats share one snapshot', async () => {
+test('!scrims and !scrimstats all share one snapshot', async () => {
     const requested = [];
     const read = async (folder) => { requested.push(folder); return data; };
     assert.match(await runCommand('!scrims', { read, now: NOW }),
         /^\*RECENT SCRIMS\* \(7 saved\)\n\n\*1\. RED won 42-32\* \(34 min\)\nWon: Best\nLost: Carry, Feeder\nBest KDA: Best \(Lux\) 4\/4\/4\n/);
-    assert.match(await runCommand('!scrimstats', { read, now: NOW }),
+    assert.match(await runCommand('!scrimstats all', { read, now: NOW }),
         /^\*SCRIM STATS\* \(7 scrims\)\n\n1\. \*Carry\* - 2W-1L \(67%\)\n2\.88 KDA, 41% damage, 8\.1 CS\/min\n\n_Last updated/);
     assert.deepStrictEqual(requested, ['scrims', 'scrims']);
 });
@@ -86,6 +88,9 @@ test('without scrims both commands say how to add one', () => {
     assert.match(formatScrimStats(empty, NOW), /No scrims yet\. Send a \.rofl/);
 });
 
+// A private folder, so a second test run cannot disturb the count.
+process.env.TMPDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'scrims-test-'));
+test.after(() => fs.rmSync(process.env.TMPDIR, { recursive: true, force: true }));
 const leftovers = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('replay-')).length;
 
 test('importReplay hands over the file and name, then deletes the file', async () => {
@@ -122,4 +127,32 @@ test('the queue runs one task at a time, survives a failure and refuses overflow
     await queue.add(task('d'));
     assert.strictEqual(events.at(-1), 'd end');
     assert.strictEqual(queue.length, 0);
+});
+
+test('!scrimstats answers whoever asked', async () => {
+    const links = { '1@lid': { name: 'Old name', puuid: 'id-carry' }, '2@lid': { name: 'Newcomer', puuid: null } };
+    const ask = (sender) => runCommand('!scrimstats', { read: async () => ({ ...data, links }), now: NOW, sender });
+    assert.match(await ask('1@lid'),
+        /^\*CARRY IN SCRIMS SINCE 2026\/08\/01\*\n\n\*Record:\* 2W-1L \(67%\)\n\*KDA:\* 2\.88\n\*Damage:\* 41% of the team\n\*CS:\* 8\.1 per minute\n\n_Last updated/);
+    assert.strictEqual(await ask('2@lid'), 'No scrims saved for Newcomer yet.');
+    for (const stranger of ['3@lid', null]) {
+        assert.match(await ask(stranger), /don't know your League account yet\.\nSend !link followed by your Riot ID/);
+    }
+    assert.match(formatOwnScrimStats(data, NOW, '1@lid'), /don't know/); // A snapshot from before links.
+});
+
+test('formatLink confirms, or passes on the reason', () => {
+    assert.match(formatLink({ status: 'linked', name: 'A#EUW' }), /now linked to A#EUW/);
+    assert.match(formatLink({ status: 'unlinked', name: 'A#EUW' }), /A#EUW is no longer linked/);
+    assert.strictEqual(formatLink({ status: 'rejected', reason: 'Because.' }), 'Because.');
+});
+
+test('senderId is the same on every device and never a phone number', () => {
+    const from = (key) => senderId({ key }, '9:3@lid');
+    assert.strictEqual(from({ participant: '1:60@lid' }), '1@lid');
+    assert.strictEqual(from({ participant: '1@lid' }), '1@lid');
+    assert.strictEqual(from({ participant: '49123@s.whatsapp.net', participantAlt: '1@lid' }), '1@lid');
+    assert.strictEqual(from({ fromMe: true, participant: '49123@s.whatsapp.net' }), '9@lid');
+    assert.strictEqual(from({ participant: '49123@s.whatsapp.net' }), null);
+    assert.strictEqual(senderId({ key: { fromMe: true } }, undefined), null);
 });

@@ -21,6 +21,7 @@ const {
     formatWanted,
     formatWinrate,
     parseCommand,
+    parseLink,
     parseTimestamp,
     updatedLine,
 } = require('../../src/js/format');
@@ -345,7 +346,21 @@ test('formatFeeders only clears everyone while the data is fresh', () => {
 
 test('formatHelp lists the scrim commands in their own section', () => {
     const sections = Object.fromEntries(formatHelp().split('\n\n').slice(1)
-        .map((section) => [section.split('\n')[0], section.match(/^!\w+/gm)]));
-    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrimstats']);
-    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES].sort());
+        .map((section) => [section.split('\n')[0], section.match(/^!\w+( all)?/gm)]));
+    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrimstats', '!scrimstats all']);
+    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES, '!link', '!unlink'].sort());
+});
+
+test('parseLink reads the Riot ID as typed, spaces included', () => {
+    assert.deepStrictEqual(parseLink(' !Link Lord Loyesco#EUW '), { action: 'link', riotId: 'Lord Loyesco#EUW' });
+    assert.deepStrictEqual(parseLink('!link'), { action: 'link', riotId: '' });
+    assert.deepStrictEqual(parseLink('!UNLINK'), { action: 'unlink', riotId: '' });
+    for (const body of ['!linked', 'use !link', '!link a\nb', '!help', '', null]) {
+        assert.strictEqual(parseLink(body), null, body);
+    }
+});
+
+test('parseCommand accepts !scrimstats all but no other extra words', () => {
+    assert.strictEqual(parseCommand('!ScrimStats  All'), '!scrimstats all');
+    assert.strictEqual(parseCommand('!scrimstats please'), null);
 });

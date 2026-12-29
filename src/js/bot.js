@@ -12,11 +12,14 @@ const dotenv = require('dotenv');
 const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
-const { formatHelp, parseCommand } = require('./format');
+const { formatHelp, parseCommand, parseLink } = require('./format');
+const { runScript } = require('./python');
 const { MAX_BYTES, createQueue, importReplay } = require('./replays');
-const { formatImport, formatReceived } = require('./scrim_format');
 const {
-    isIgnoredChat, messageText, reconnectDelay, replayDocument, withoutMessageSecrets,
+    HOW_TO_LINK, formatImport, formatLink, formatReceived,
+} = require('./scrim_format');
+const {
+    isIgnoredChat, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
 } = require('./whatsapp');
 
 // Paths resolve from this file, not the CWD, so the bot can start from anywhere.
@@ -170,6 +173,23 @@ async function handleReplay(sock, message, { fileName, size }) {
     await reply(answer);
 }
 
+/** Answer !link and !unlink. */
+async function handleLink(message, sender, { action, riotId }) {
+    if (action === 'link' && !riotId) {
+        return HOW_TO_LINK;
+    }
+    if (action === 'unlink' && riotId) {
+        // Someone else's link. Only the account the bot runs on may remove those.
+        return message.key.fromMe
+            ? formatLink(await runScript('links.py', ['unlink-account', riotId]))
+            : 'Send just !unlink to remove your own link.';
+    }
+    if (!sender) {
+        return 'WhatsApp did not say who you are, so I cannot do that. Try again from your phone.';
+    }
+    return formatLink(await runScript('links.py', action === 'link' ? [action, sender, riotId] : [action, sender]));
+}
+
 /**
  * Answer a message if it is a command in the configured group. Commands typed
  * from the linked account itself count too, which is how you test your own bot.
@@ -185,8 +205,10 @@ async function handleMessage(sock, message) {
         return;
     }
 
-    const command = parseCommand(messageText(message));
-    if (!command) {
+    const body = messageText(message);
+    const command = parseCommand(body);
+    const link = parseLink(body);
+    if (!command && !link) {
         return; // Ordinary conversation. Say nothing.
     }
 
@@ -196,16 +218,21 @@ async function handleMessage(sock, message) {
         return; // Silently, so a flood is not amplified into a reply per message.
     }
 
-    console.log(`${command} from ${userId}`);
+    const name = command ?? `!${link.action}`;
+    console.log(`${name} from ${userId}`);
     const reply = (text) => sock.sendMessage(GROUP_ID, { text }, { quoted: message });
     try {
-        const report = await runCommand(command);
+        const sender = senderId(message, sock.user?.lid);
+        const report = link
+            ? await handleLink(message, sender, link)
+            : await runCommand(command, { sender });
         if (report) {
             await reply(report);
         }
     } catch (error) {
-        console.error(`${command} failed:`, error);
-        await reply('Could not read the ELO data. Try again shortly.');
+        console.error(`${name} failed:`, error);
+        await reply(link ? 'Could not do that right now. Try again shortly.'
+            : 'Could not read the ELO data. Try again shortly.');
     }
 }
 

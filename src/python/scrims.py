@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 from collections import Counter
+from datetime import datetime
 from typing import Dict, List, Optional, Set
 
 import requests
@@ -180,12 +181,14 @@ def save_scrim(db_connection: object, scrim: dict) -> bool:
     """Store a scrim with its players. False if it was already there."""
     with db_connection.begin() as connection:
         inserted = connection.execute(text("""
-            INSERT INTO public.scrims (match_id, fingerprint, duration_seconds, winner, teams)
-            VALUES (:match_id, :fingerprint, :duration_seconds, :winner, CAST(:teams AS JSONB))
+            INSERT INTO public.scrims (match_id, fingerprint, duration_seconds, winner, teams, uploaded_at)
+            VALUES (:match_id, :fingerprint, :duration_seconds, :winner, CAST(:teams AS JSONB), :uploaded_at)
             ON CONFLICT DO NOTHING
             RETURNING match_id
         """), {**{k: scrim[k] for k in ("match_id", "fingerprint", "duration_seconds", "winner")},
-               "teams": json.dumps(scrim["teams"])}).scalar()
+               "teams": json.dumps(scrim["teams"]),
+               # Local time like every other table; the database's own clock is UTC.
+               "uploaded_at": datetime.now()}).scalar()
         players = [p for p in scrim["players"] if is_visible(p)]
         if inserted and players:
             connection.execute(text("""
@@ -203,7 +206,7 @@ def fetch_scrims(db_connection: object) -> List[dict]:
     """Every stored scrim with its visible players, newest first."""
     with db_connection.connect() as connection:
         scrims = [dict(row) for row in connection.execute(text(
-            "SELECT match_id, duration_seconds, winner, teams FROM public.scrims")).mappings()]
+            "SELECT match_id, duration_seconds, winner, teams, uploaded_at FROM public.scrims")).mappings()]
         players = [dict(row) for row in connection.execute(text("""
             SELECT match_id, puuid, riot_name, team, won, champion, kills, deaths, assists,
                    cs, damage, damage_share, seconds_dead
@@ -216,6 +219,25 @@ def fetch_scrims(db_connection: object) -> List[dict]:
         scrim["players"] = by_match.get(scrim["match_id"], [])
     # Replays carry no date, but Riot numbers games in the order they are created.
     return sorted(scrims, key=lambda scrim: int(scrim["match_id"].split("_")[1]), reverse=True)
+
+
+def fetch_links(db_connection: object) -> Dict[str, dict]:
+    """The League account of every linked WhatsApp id, and their id in scrims if they have any."""
+    with db_connection.begin() as connection:
+        # Someone may link before their first scrim. Remembering the id once it is
+        # known keeps the link working after a name change.
+        connection.execute(text("""
+            UPDATE public.links l SET scrim_puuid = (
+                SELECT p.puuid FROM public.scrim_players p
+                WHERE lower(p.riot_name) = lower(l.riot_name) AND lower(p.riot_tag) = lower(l.riot_tag)
+                ORDER BY split_part(p.match_id, '_', 2)::bigint DESC
+                LIMIT 1
+            )
+            WHERE l.scrim_puuid IS NULL
+        """))
+        rows = connection.execute(text(
+            "SELECT whatsapp_id, riot_name, scrim_puuid FROM public.links")).mappings()
+        return {row["whatsapp_id"]: {"name": row["riot_name"], "puuid": row["scrim_puuid"]} for row in rows}
 
 
 # --- Reports ---------------------------------------------------------------------
@@ -266,16 +288,20 @@ def player_summaries(scrims: List[dict]) -> List[dict]:
     games: Dict[str, List[dict]] = {}
     for scrim in scrims:
         for player in filter(is_visible, scrim["players"]):
-            games.setdefault(player["puuid"], []).append({**player, "minutes": scrim["duration_seconds"] / 60})
+            games.setdefault(player["puuid"], []).append({
+                **player, "minutes": scrim["duration_seconds"] / 60, "uploaded_at": scrim["uploaded_at"]})
 
     summaries = []
-    for played in games.values():
+    for puuid, played in games.items():
         def total(field: str) -> float:
             return sum(game[field] for game in played)
 
         wins = total("won")
         summaries.append({
+            "puuid": puuid,
             "name": played[0]["riot_name"],  # Their newest name, if it changed.
+            # The first upload they appear in. Replays do not say when a game was played.
+            "since": min(game["uploaded_at"] for game in played).strftime("%Y/%m/%d"),
             "games": len(played),
             "wins": wins,
             "losses": len(played) - wins,
@@ -299,6 +325,7 @@ def write_snapshot(db_connection: object) -> None:
         "total": len(scrims),
         "recent": [scoreboard(scrim) for scrim in scrims[:RECENT_GAMES]],
         "players": player_summaries(scrims),
+        "links": fetch_links(db_connection),
     }
     path = os.path.join(config.DATA_DIR, "scrims", "latest.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
