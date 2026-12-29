@@ -42,3 +42,6 @@ README.md
 CLAUDE.md
 docker-compose.yaml
 requirements.txt
+
+# League replays, about 20 MB each
+*.rofl

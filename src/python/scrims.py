@@ -1,0 +1,341 @@
+"""Scrims: custom lobbies, which Riot's API does not return, read from replays.
+
+    python scrims.py <replay> <original file name>   store one replay (called by the bot)
+    python scrims.py                                 only rewrite data/scrims/latest.json
+
+With a replay, stdout is exactly one JSON object saying what happened to it. Logs
+go to stderr.
+"""
+
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+from collections import Counter
+from typing import Dict, List, Optional, Set
+
+import requests
+from sqlalchemy import text
+
+import config
+from elo_tracker import get_current_date_time
+from logger_config import setup_logger
+from match_history import MAX_KDA, MIN_DEATHS, champion_name
+
+logger = setup_logger(__name__, 'scrims.log')
+
+# Riot names (lower case, without the #tag) of people who do not want their scrim
+# results shown. They are not stored either; the team totals still count them.
+OPTED_OUT: Set[str] = set()
+
+RECENT_GAMES: int = 5
+# A remake is not a result.
+MIN_SECONDS: int = 5 * 60
+# Real files have about 100 KB of stats.
+MAX_STATS_BYTES: int = 2 * 1024 * 1024
+SIDES = {"100": "blue", "200": "red"}
+
+
+class RejectedReplay(Exception):
+    """The replay cannot be used. The message is shown in the group."""
+
+
+# --- Reading a replay ----------------------------------------------------------
+
+def match_id_from(file_name: str) -> str:
+    """"EUW1-8089499538 (1).rofl" -> "EUW1_8089499538". The id is not in the file itself."""
+    found = re.match(r"([A-Za-z]{2,4}\d?)[-_](\d{6,15})(?!\d)", os.path.basename(file_name))
+    if not found:
+        raise RejectedReplay("Send the replay with its original name, like EUW1-8089499538.rofl.")
+    return f"{found[1].upper()}_{found[2]}"
+
+
+def read_stats(path: str) -> List[dict]:
+    """The end-of-game stats of every player.
+
+    Riot does not document the format. The file ends with a JSON object followed
+    by its length as four little-endian bytes; the rest is the recording.
+    """
+    try:
+        with open(path, 'rb') as f:
+            if f.read(4) != b'RIOT':
+                raise ValueError("not a replay")
+            size = f.seek(0, os.SEEK_END)
+            f.seek(-4, os.SEEK_END)
+            length = struct.unpack('<I', f.read(4))[0]
+            if not 0 < length <= min(MAX_STATS_BYTES, size - 8):
+                raise ValueError(f"implausible stats length {length}")
+            f.seek(-4 - length, os.SEEK_END)
+            stats = json.loads(json.loads(f.read(length))["statsJson"])
+        if not (isinstance(stats, list) and all(isinstance(player, dict) for player in stats)):
+            raise ValueError("unexpected stats layout")
+        return stats
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        logger.error(f"Could not read the replay: {e}")
+        raise RejectedReplay("Could not read this replay. A League patch may have changed the format.")
+
+
+def clean_name(name: str) -> str:
+    """Names come from a file anyone can edit: no WhatsApp formatting or line breaks."""
+    return re.sub(r"[*_~`\x00-\x1f\u200b-\u200f\u202a-\u202e\u2060-\u2069]", "", name).strip()[:30]
+
+
+def parse_scrim(match_id: str, stats: List[dict]) -> dict:
+    """Turn the replay's stats into rows for the scrims and scrim_players tables."""
+    try:
+        sides = {side: [p for p in stats if p["TEAM"] == team] for team, side in SIDES.items()}
+        if len(stats) != 10 or any(len(players) != 5 for players in sides.values()):
+            raise RejectedReplay("Only 5v5 games count as scrims.")
+        winners = [side for side, players in sides.items() if all(p["WIN"] == "Win" for p in players)]
+        duration = int(stats[0]["TIME_PLAYED"])
+        if duration < MIN_SECONDS or len(winners) != 1:
+            raise RejectedReplay("This game was a remake or has no winner, so it does not count.")
+
+        teams, players = {}, []
+        for side, members in sides.items():
+            def total(field: str) -> int:
+                return sum(int(p[field]) for p in members)
+
+            enemies = sides["red" if side == "blue" else "blue"]
+            teams[side] = {
+                "kills": total("CHAMPIONS_KILLED"),
+                "gold": total("GOLD_EARNED"),
+                # Players' own TURRETS_KILLED misses towers that minions finished.
+                "towers": int(enemies[0]["FRIENDLY_TURRET_LOST"]),
+                "dragons": total("DRAGON_KILLS"),
+                "barons": total("BARON_KILLS"),
+            }
+            team_damage = total("TOTAL_DAMAGE_DEALT_TO_CHAMPIONS")
+            for p in members:
+                damage = int(p["TOTAL_DAMAGE_DEALT_TO_CHAMPIONS"])
+                players.append({
+                    "match_id": match_id,
+                    "puuid": str(p["PUUID"]),
+                    "riot_name": clean_name(p["RIOT_ID_GAME_NAME"]) or "Unknown",
+                    "riot_tag": clean_name(p["RIOT_ID_TAG_LINE"]),
+                    "team": side,
+                    "won": side == winners[0],
+                    "champion": clean_name(p["SKIN"]),
+                    "kills": int(p["CHAMPIONS_KILLED"]),
+                    "deaths": int(p["NUM_DEATHS"]),
+                    "assists": int(p["ASSISTS"]),
+                    "cs": int(p["MINIONS_KILLED"]) + int(p["NEUTRAL_MINIONS_KILLED"]),
+                    "damage": damage,
+                    "damage_share": damage / team_damage if team_damage else 0.0,
+                    "seconds_dead": int(p["TOTAL_TIME_SPENT_DEAD"]),
+                    "raw_stats": json.dumps(p),
+                })
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        logger.error(f"Replay is missing expected stats: {e!r}")
+        raise RejectedReplay("Could not read this replay. A League patch may have changed the format.")
+
+    result = sorted([p["PUUID"], p["SKIN"], p["CHAMPIONS_KILLED"], p["NUM_DEATHS"], p["ASSISTS"],
+                     p["GOLD_EARNED"], p["TOTAL_DAMAGE_DEALT_TO_CHAMPIONS"]] for p in stats)
+    return {
+        "match_id": match_id,
+        "fingerprint": hashlib.sha256(json.dumps([duration, result]).encode()).hexdigest(),
+        "duration_seconds": duration,
+        "winner": winners[0],
+        "teams": teams,
+        "players": players,
+    }
+
+
+def check_is_custom(match_id: str) -> None:
+    """Reject matchmade games. Riot has no record of a custom lobby and answers 404."""
+    try:
+        response = requests.get(f"{config.RIOT_ACCOUNT_BASE_URL}/lol/match/v5/matches/{match_id}",
+                                headers=config.riot_headers(), timeout=15)
+        status = response.status_code
+    except requests.RequestException as e:
+        logger.error(f"Could not look up {match_id}: {e}")
+        status = None
+    if status == 404:
+        return
+    if status == 200:
+        # Lobbies made with a tournament code are the one kind of custom Riot returns.
+        if response.json()["info"].get("tournamentCode"):
+            return
+        raise RejectedReplay("Riot lists this as a matchmade game, not a custom lobby, so it does not count.")
+    # Saving it anyway could put ranked games in the scrim history.
+    logger.error(f"Riot API returned {status} for {match_id}")
+    raise RejectedReplay("Could not check with Riot that this was a custom lobby, so it was not saved. "
+                         "The Riot key may have expired. Send it again later.")
+
+
+# --- Database --------------------------------------------------------------------
+
+def find_scrim(db_connection: object, scrim: dict) -> Optional[str]:
+    """The id this game is already stored under, if any."""
+    with db_connection.connect() as connection:
+        return connection.execute(text("""
+            SELECT match_id FROM public.scrims
+            WHERE match_id = :match_id OR fingerprint = :fingerprint
+        """), {"match_id": scrim["match_id"], "fingerprint": scrim["fingerprint"]}).scalar()
+
+
+def save_scrim(db_connection: object, scrim: dict) -> bool:
+    """Store a scrim with its players. False if it was already there."""
+    with db_connection.begin() as connection:
+        inserted = connection.execute(text("""
+            INSERT INTO public.scrims (match_id, fingerprint, duration_seconds, winner, teams)
+            VALUES (:match_id, :fingerprint, :duration_seconds, :winner, CAST(:teams AS JSONB))
+            ON CONFLICT DO NOTHING
+            RETURNING match_id
+        """), {**{k: scrim[k] for k in ("match_id", "fingerprint", "duration_seconds", "winner")},
+               "teams": json.dumps(scrim["teams"])}).scalar()
+        players = [p for p in scrim["players"] if is_visible(p)]
+        if inserted and players:
+            connection.execute(text("""
+                INSERT INTO public.scrim_players
+                    (match_id, puuid, riot_name, riot_tag, team, won, champion, kills, deaths,
+                     assists, cs, damage, damage_share, seconds_dead, raw_stats)
+                VALUES
+                    (:match_id, :puuid, :riot_name, :riot_tag, :team, :won, :champion, :kills, :deaths,
+                     :assists, :cs, :damage, :damage_share, :seconds_dead, CAST(:raw_stats AS JSONB))
+            """), players)
+    return inserted is not None
+
+
+def fetch_scrims(db_connection: object) -> List[dict]:
+    """Every stored scrim with its visible players, newest first."""
+    with db_connection.connect() as connection:
+        scrims = [dict(row) for row in connection.execute(text(
+            "SELECT match_id, duration_seconds, winner, teams FROM public.scrims")).mappings()]
+        players = [dict(row) for row in connection.execute(text("""
+            SELECT match_id, puuid, riot_name, team, won, champion, kills, deaths, assists,
+                   cs, damage, damage_share, seconds_dead
+            FROM public.scrim_players
+        """)).mappings()]
+    by_match: Dict[str, List[dict]] = {}
+    for player in players:
+        by_match.setdefault(player["match_id"], []).append(player)
+    for scrim in scrims:
+        scrim["players"] = by_match.get(scrim["match_id"], [])
+    # Replays carry no date, but Riot numbers games in the order they are created.
+    return sorted(scrims, key=lambda scrim: int(scrim["match_id"].split("_")[1]), reverse=True)
+
+
+# --- Reports ---------------------------------------------------------------------
+
+def is_visible(player: dict) -> bool:
+    return player["riot_name"].lower() not in OPTED_OUT
+
+
+def kda(kills: int, deaths: int, assists: int) -> float:
+    return (kills + assists) / max(deaths, 1)
+
+
+def player_kda(player: dict) -> float:
+    return kda(player["kills"], player["deaths"], player["assists"])
+
+
+def scoreboard(scrim: dict) -> dict:
+    """One scrim as the bot shows it."""
+    players = sorted(filter(is_visible, scrim["players"]), key=lambda p: (-p["damage"], p["riot_name"].lower()))
+    rows = [{
+        "name": p["riot_name"],
+        "champion": champion_name(p["champion"]),
+        "team": p["team"],
+        "won": p["won"],
+        "kills": p["kills"],
+        "deaths": p["deaths"],
+        "assists": p["assists"],
+        "kda": round(player_kda(p), 2),
+        "damage": p["damage"],
+        "damage_share": round(p["damage_share"], 3),
+        "seconds_dead": p["seconds_dead"],
+    } for p in players]
+    # Same rule as !feeders.
+    fed = [row for row in rows if row["deaths"] >= MIN_DEATHS and row["kda"] < MAX_KDA]
+    return {
+        "match_id": scrim["match_id"],
+        "minutes": scrim["duration_seconds"] // 60,
+        "winner": scrim["winner"],
+        "teams": scrim["teams"],
+        "players": rows,
+        "best": max(rows, key=lambda row: row["kda"], default=None),
+        "feeder": min(fed, key=lambda row: row["kda"], default=None),
+    }
+
+
+def player_summaries(scrims: List[dict]) -> List[dict]:
+    """Totals per person over every scrim, most games first. `scrims` is newest first."""
+    games: Dict[str, List[dict]] = {}
+    for scrim in scrims:
+        for player in filter(is_visible, scrim["players"]):
+            games.setdefault(player["puuid"], []).append({**player, "minutes": scrim["duration_seconds"] / 60})
+
+    summaries = []
+    for played in games.values():
+        def total(field: str) -> float:
+            return sum(game[field] for game in played)
+
+        wins = total("won")
+        summaries.append({
+            "name": played[0]["riot_name"],  # Their newest name, if it changed.
+            "games": len(played),
+            "wins": wins,
+            "losses": len(played) - wins,
+            "win_rate": round(100 * wins / len(played)),
+            "kda": round(kda(total("kills"), total("deaths"), total("assists")), 2),
+            "damage_share": round(total("damage_share") / len(played), 3),
+            "cs_per_minute": round(total("cs") / total("minutes"), 1),
+            "champions": [{"name": champion_name(name), "games": count}
+                          for name, count in Counter(game["champion"] for game in played).most_common(3)],
+        })
+    return sorted(summaries, key=lambda s: (-s["games"], -s["win_rate"], -s["kda"], s["name"].lower()))
+
+
+def write_snapshot(db_connection: object) -> None:
+    scrims = fetch_scrims(db_connection)
+    _, timestamp = get_current_date_time()
+    snapshot = {
+        "timestamp": timestamp,
+        "total": len(scrims),
+        "recent": [scoreboard(scrim) for scrim in scrims[:RECENT_GAMES]],
+        "players": player_summaries(scrims),
+    }
+    path = os.path.join(config.DATA_DIR, "scrims", "latest.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Replaced in one step: an upload and the hourly run can overlap.
+    temporary = f"{path}.{os.getpid()}"
+    with open(temporary, 'w', encoding='utf-8') as f:
+        json.dump(snapshot, f, indent=2)
+    os.replace(temporary, path)
+    logger.info(f"{len(scrims)} scrims saved to {path}")
+
+
+def import_replay(db_connection: object, path: str, file_name: str) -> dict:
+    """Store one replay and say what happened, as the bot expects it."""
+    try:
+        scrim = parse_scrim(match_id_from(file_name), read_stats(path))
+        stored_as = find_scrim(db_connection, scrim)
+        if stored_as is None:
+            check_is_custom(scrim["match_id"])
+            if not save_scrim(db_connection, scrim):
+                stored_as = find_scrim(db_connection, scrim)
+    except RejectedReplay as e:
+        return {"status": "rejected", "reason": str(e)}
+    if stored_as is not None:
+        return {"status": "duplicate", "match_id": stored_as}
+    write_snapshot(db_connection)
+    return {"status": "saved", "scrim": scoreboard(scrim)}
+
+
+def main() -> None:
+    engine = config.get_engine()
+    if len(sys.argv) == 3:
+        print(json.dumps(import_replay(engine, sys.argv[1], sys.argv[2])))
+    else:
+        write_snapshot(engine)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        logger.error(f"Unhandled exception in main: {e}", exc_info=True)
+        raise

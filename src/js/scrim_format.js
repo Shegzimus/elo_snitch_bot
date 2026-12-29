@@ -1,0 +1,88 @@
+/** The scrim messages. Pure, like format.js. */
+
+const { feederComment } = require('./feeder_comments');
+const { numbered, plural, updatedLine } = require('./format');
+
+const percent = (share) => `${Math.round(share * 100)}%`;
+const thousands = (amount) => `${(amount / 1000).toFixed(1)}k`;
+const score = (player) => `${player.kills}/${player.deaths}/${player.assists}`;
+const other = (side) => (side === 'blue' ? 'red' : 'blue');
+
+/** The reply to a newly stored replay. */
+function formatScoreboard(scrim) {
+    const { winner, teams } = scrim;
+    const won = teams[winner];
+    const lost = teams[other(winner)];
+    const versus = (field) => `${won[field]} : ${lost[field]}`;
+
+    let message = `*SCRIM RESULT* - ${scrim.minutes} min\n` +
+        `*${winner.toUpperCase()} WINS* - Kills ${versus('kills')} | Gold ${thousands(won.gold)} : ${thousands(lost.gold)}\n` +
+        `Towers ${versus('towers')} | Dragons ${versus('dragons')} | Barons ${versus('barons')}\n`;
+
+    for (const side of [winner, other(winner)]) {
+        message += `\n*${side.toUpperCase()}*\n`;
+        for (const player of scrim.players.filter(({ team }) => team === side)) {
+            message += `${player.name} (${player.champion}) ${score(player)} - ${percent(player.damage_share)} damage\n`;
+        }
+    }
+
+    const [topDamage] = scrim.players; // Sorted by damage.
+    if (!topDamage) {
+        return message; // Everyone opted out.
+    }
+    const mostDead = scrim.players.reduce((a, b) => (b.seconds_dead > a.seconds_dead ? b : a));
+    message += `\n*Best KDA:* ${scrim.best.name} (${scrim.best.kda.toFixed(2)})\n` +
+        `*Most damage:* ${topDamage.name}, ${thousands(topDamage.damage)}${topDamage.won ? '' : ' and still lost'}\n` +
+        `*Most time dead:* ${mostDead.name}, ${Math.floor(mostDead.seconds_dead / 60)} min ${mostDead.seconds_dead % 60} s\n`;
+    if (scrim.feeder) {
+        // The match number keeps the joke the same for one game.
+        const joke = feederComment(scrim.feeder.kda, Number(scrim.match_id.split('_')[1]));
+        message += `*Feeder:* ${scrim.feeder.name}, ${scrim.feeder.kda.toFixed(2)} KDA - _${joke}_\n`;
+    }
+    return message;
+}
+
+/** What to say about an uploaded replay, given the result scrims.py printed. */
+function formatImport(result) {
+    if (result.status === 'saved') {
+        return formatScoreboard(result.scrim);
+    }
+    if (result.status === 'duplicate') {
+        return `This scrim is already saved (${result.match_id}), so it was not counted again.`;
+    }
+    return result.reason;
+}
+
+const NO_SCRIMS = '\nNo scrims yet. Send a .rofl replay of a custom game to add one.\n';
+
+function formatScrims(data, now = new Date()) {
+    if (data.recent.length === 0) {
+        return `*RECENT SCRIMS*\n${NO_SCRIMS}`;
+    }
+    let message = `*RECENT SCRIMS* (${data.total} saved)\n`;
+    for (const [index, scrim] of data.recent.entries()) {
+        const { winner, teams } = scrim;
+        const names = (side) => scrim.players.filter(({ team }) => team === side).map(({ name }) => name).join(', ');
+        message += `\n*${index + 1}. ${winner.toUpperCase()} won ${teams[winner].kills}-${teams[other(winner)].kills}* (${scrim.minutes} min)\n` +
+            `Won: ${names(winner)}\n` +
+            `Lost: ${names(other(winner))}\n`;
+        if (scrim.best) {
+            message += `Best KDA: ${scrim.best.name} (${scrim.best.champion}) ${score(scrim.best)}\n`;
+        }
+    }
+    return message + updatedLine(data.timestamp, now);
+}
+
+function formatScrimStats(data, now = new Date()) {
+    if (data.players.length === 0) {
+        return `*SCRIM STATS*\n${NO_SCRIMS}`;
+    }
+    const champions = (player) => player.champions
+        .map(({ name, games }) => (games > 1 ? `${name} x${games}` : name)).join(', ');
+    return `*SCRIM STATS* (${plural(data.total, 'scrim')})\n\n${numbered(data.players, (player) =>
+        `*${player.name}* - ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
+        `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n` +
+        `${champions(player)}\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
+}
+
+module.exports = { formatImport, formatScoreboard, formatScrims, formatScrimStats };

@@ -23,6 +23,18 @@ function messageText(message) {
     return content?.conversation || content?.extendedTextMessage?.text || null;
 }
 
+/** The name and size of a League replay sent as a document, or null for anything else. */
+function replayDocument(message) {
+    const content = message?.message?.ephemeralMessage?.message ?? message?.message;
+    // A document with a caption is wrapped once more.
+    const document = content?.documentWithCaptionMessage?.message?.documentMessage ?? content?.documentMessage;
+    const fileName = document?.fileName;
+    if (!fileName || !/\.rofl$/i.test(fileName)) {
+        return null;
+    }
+    return { fileName, size: Number(document.fileLength ?? 0) };
+}
+
 /**
  * How long to wait before reconnecting, or null when the session is dead and
  * only a new QR scan will help.
@@ -63,4 +75,4 @@ function isIgnoredChat(jid, groupId) {
     return jid !== groupId && /@(g\.us|broadcast|newsletter)$/.test(jid);
 }
 
-module.exports = { MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, withoutMessageSecrets };
+module.exports = { MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, replayDocument, withoutMessageSecrets };
