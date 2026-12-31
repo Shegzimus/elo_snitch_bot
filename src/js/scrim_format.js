@@ -139,6 +139,9 @@ function formatLink(result) {
     if (result.status === 'today_off') {
         return `${result.name} has deregistered from scrims this evening.`;
     }
+    if (result.status === 'today_on') {
+        return `${result.name} is back in for this evening with the usual roles.`;
+    }
     if (result.status === 'today') {
         return result.today ? `This evening ${result.name} plays: ${result.today.join(', ')}.`
             : `${result.name} has not set any roles for this evening. Set them with !today, for example: !today adc`;
@@ -146,7 +149,11 @@ function formatLink(result) {
     if (result.status === 'roles') {
         const usual = result.roles ? `Roles for ${result.name}: ${result.roles.join(', ')}.`
             : `${result.name} has no usual roles yet. Set them with !roles, best first, for example: !roles jungle adc mid`;
-        return result.today ? `This evening ${result.name} plays: ${result.today.join(', ')}.\n${usual}` : usual;
+        if (!result.today) {
+            return usual;
+        }
+        return result.today.length === 0 ? `${result.name} has deregistered from scrims this evening.\n${usual}`
+            : `This evening ${result.name} plays: ${result.today.join(', ')}.\n${usual}`;
     }
     if (result.status === 'unlinked') {
         return `${result.name} is no longer linked.`;
@@ -157,6 +164,28 @@ function formatLink(result) {
 const HOW_TO_LOBBY = 'Send !lobby followed by the 10 players, as tags or names with commas between them. For example:\n' +
     '!lobby @Endar @Shegz\nchibz, josh:mid, riley:support/adc, ...\n\n' +
     '!lobby next - The next best teams\n!lobby swap endar, k4t - Replace one player';
+
+const HOW_TO_REGISTER = 'Set up other players for this evening. For example:\n' +
+    '!register endar:adc/mid, josh:top - The roles they play\n' +
+    '!register endar - Back in with their usual roles\n' +
+    '!register endar:off - Not playing\n' +
+    '!register @Endar Endar#EUW - Link someone who has not used !link';
+
+/** The answer to !register, given the result lobby.py printed. */
+function formatRegister(result) {
+    if (result.status === 'linked_other') {
+        return `${result.name} is now linked.`;
+    }
+    if (result.status !== 'registered') {
+        return result.reason;
+    }
+    return result.players.map(({ name, roles }) => {
+        if (roles?.length === 0) {
+            return `${name} has been deregistered from scrims this evening.`;
+        }
+        return `${name} is registered for this evening: ${roles ? roles.join(', ') : 'usual roles'}.`;
+    }).join('\n');
+}
 
 const LANES = { top: 'Top', jungle: 'Jungle', mid: 'Mid', adc: 'ADC', support: 'Support' };
 const CHOICES = ['', ' _(2nd choice)_', ' _(3rd choice)_', ' _(4th choice)_', ' _(5th choice)_', ' _(not seen there yet)_'];
@@ -182,5 +211,5 @@ function formatLobby(result) {
 const SCRIM_HINT = 'I don\'t know that one. Try !scrims, !scrims top (or jungle, mid, adc, support), !scrimstats or !scrimstats all.';
 
 module.exports = {
-    HOW_TO_LINK, HOW_TO_LOBBY, SCRIM_HINT, formatLobby, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    HOW_TO_LINK, HOW_TO_LOBBY, HOW_TO_REGISTER, SCRIM_HINT, formatLobby, formatRegister, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 };

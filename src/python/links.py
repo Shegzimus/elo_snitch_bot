@@ -5,7 +5,7 @@ and keeps the roles from !roles and !today.
     python links.py unlink <whatsapp id>
     python links.py unlink-account <Name#TAG>     (the bot's owner only; bot.js checks)
     python links.py roles <whatsapp id> [<roles, best first>]
-    python links.py today <whatsapp id> [<roles, best first> | off]
+    python links.py today <whatsapp id> [<roles, best first> | off | on]
 
 stdout is exactly one JSON object saying what happened. Logs go to stderr.
 """
@@ -146,31 +146,37 @@ def evening_end(now: datetime) -> datetime:
     return end if now < end else end + timedelta(days=1)
 
 
+def save_today(connection: object, whatsapp_id: str, chosen: Optional[List[str]]) -> None:
+    """Roles for this evening. An empty list means they are not playing, None that nothing special is set."""
+    connection.execute(text("""
+        UPDATE public.links SET today_roles = :roles, today_until = :until WHERE whatsapp_id = :whatsapp_id
+    """), {"roles": chosen, "until": None if chosen is None else evening_end(datetime.now()), "whatsapp_id": whatsapp_id})
+
+
 def set_roles(db_connection: object, whatsapp_id: str, typed: str, today: bool) -> dict:
     """Save the roles typed after !roles or !today. Without any, only show what is saved."""
-    clear = today and typed.strip().lower() == "off"
-    chosen = parse_roles(typed) if typed and not clear else None
-    if typed and not chosen and not clear:
+    word = typed.strip().lower() if today else ""
+    # "on" takes back "off" and goes back to the usual roles.
+    chosen = {"off": [], "on": None}[word] if word in ("off", "on") else parse_roles(typed) if typed else None
+    if typed and not chosen and word not in ("off", "on"):
         raise RejectedLink("Send the roles you will play, best first, for example: "
                            f"!{'today adc' if today else 'roles jungle adc mid'}\n"
                            "The roles are top, jungle, mid, adc and support. End with fill if you play anything else too.")
-    now = datetime.now()
     with db_connection.begin() as connection:
         if typed and today:
-            connection.execute(text("""
-                UPDATE public.links SET today_roles = :roles, today_until = :until WHERE whatsapp_id = :whatsapp_id
-            """), {"roles": chosen, "until": evening_end(now) if chosen else None, "whatsapp_id": whatsapp_id})
+            save_today(connection, whatsapp_id, chosen)
         elif typed:
             connection.execute(text("UPDATE public.links SET roles = :roles WHERE whatsapp_id = :whatsapp_id"),
                                {"roles": chosen, "whatsapp_id": whatsapp_id})
         row = connection.execute(text("""
             SELECT riot_name, roles, CASE WHEN today_until > :now THEN today_roles END AS today
             FROM public.links WHERE whatsapp_id = :whatsapp_id
-        """), {"whatsapp_id": whatsapp_id, "now": now}).first()
+        """), {"whatsapp_id": whatsapp_id, "now": datetime.now()}).first()
     if not row:
         raise RejectedLink("I need to know your League account first. Send !link YourName#EUW, then try again.")
     if today:
-        return {"status": "today_off" if clear else "today", "name": row.riot_name, "today": row.today}
+        status = "today_on" if word == "on" else "today_off" if row.today == [] else "today"
+        return {"status": status, "name": row.riot_name, "today": row.today}
     return {"status": "roles", "name": row.riot_name, "roles": row.roles, "today": row.today}
 
 

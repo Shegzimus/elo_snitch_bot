@@ -10,7 +10,7 @@ const { Readable } = require('stream');
 const { runCommand } = require('../../src/js/commands');
 const { createQueue, importReplay } = require('../../src/js/replays');
 const {
-    formatImport, formatLink, formatLobby, formatOwnScrimStats, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    formatImport, formatLink, formatLobby, formatRegister, formatOwnScrimStats, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 } = require('../../src/js/scrim_format');
 const { mentions, replayDocument, senderId } = require('../../src/js/whatsapp');
 
@@ -196,9 +196,11 @@ test('formatLink shows the usual roles and those for this evening', () => {
     const roles = (usual, today = null) => formatLink({ status: 'roles', name: 'A', roles: usual, today });
     assert.strictEqual(roles(['mid', 'fill']), 'Roles for A: mid, fill.');
     assert.strictEqual(roles(['jungle'], ['adc', 'mid']), 'This evening A plays: adc, mid.\nRoles for A: jungle.');
+    assert.strictEqual(roles(['jungle'], []), 'A has deregistered from scrims this evening.\nRoles for A: jungle.');
     assert.match(roles(null), /^A has no usual roles yet\. Set them with !roles/);
     assert.strictEqual(formatLink({ status: 'today', name: 'A', today: ['mid', 'adc'] }), 'This evening A plays: mid, adc.');
     assert.match(formatLink({ status: 'today', name: 'A', today: null }), /^A has not set any roles for this evening\./);
+    assert.strictEqual(formatLink({ status: 'today_on', name: 'A', today: null }), 'A is back in for this evening with the usual roles.');
     assert.strictEqual(formatLink({ status: 'today_off', name: 'A', today: null }), 'A has deregistered from scrims this evening.');
 });
 
@@ -207,4 +209,12 @@ test('mentions lists tagged people, also with disappearing messages', () => {
     assert.deepStrictEqual(mentions({ message: { extendedTextMessage } }), ['1@lid']);
     assert.deepStrictEqual(mentions({ message: { ephemeralMessage: { message: { extendedTextMessage } } } }), ['1@lid']);
     assert.deepStrictEqual(mentions({ message: { conversation: '!lobby' } }), []);
+});
+
+test('formatRegister has a line per player', () => {
+    assert.strictEqual(formatRegister({ status: 'registered', players: [
+        { name: 'A', roles: ['adc', 'mid'] }, { name: 'B', roles: null }, { name: 'C', roles: [] }] }),
+    'A is registered for this evening: adc, mid.\nB is registered for this evening: usual roles.\nC has been deregistered from scrims this evening.');
+    assert.strictEqual(formatRegister({ status: 'linked_other', name: 'A#EUW' }), 'A#EUW is now linked.');
+    assert.strictEqual(formatRegister({ status: 'rejected', reason: 'Because.' }), 'Because.');
 });
