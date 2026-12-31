@@ -136,6 +136,13 @@ function formatLink(result) {
     if (result.status === 'linked') {
         return `Your WhatsApp is now linked to ${result.name}. Send !scrimstats to see your scrims performance.`;
     }
+    if (result.status === 'today_off') {
+        return `${result.name} has deregistered from scrims this evening.`;
+    }
+    if (result.status === 'today') {
+        return result.today ? `This evening ${result.name} plays: ${result.today.join(', ')}.`
+            : `${result.name} has not set any roles for this evening. Set them with !today, for example: !today adc`;
+    }
     if (result.status === 'roles') {
         const usual = result.roles ? `Roles for ${result.name}: ${result.roles.join(', ')}.`
             : `${result.name} has no usual roles yet. Set them with !roles, best first, for example: !roles jungle adc mid`;

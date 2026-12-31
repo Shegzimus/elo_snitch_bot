@@ -169,6 +169,8 @@ def set_roles(db_connection: object, whatsapp_id: str, typed: str, today: bool) 
         """), {"whatsapp_id": whatsapp_id, "now": now}).first()
     if not row:
         raise RejectedLink("I need to know your League account first. Send !link YourName#EUW, then try again.")
+    if today:
+        return {"status": "today_off" if clear else "today", "name": row.riot_name, "today": row.today}
     return {"status": "roles", "name": row.riot_name, "roles": row.roles, "today": row.today}
 
 
