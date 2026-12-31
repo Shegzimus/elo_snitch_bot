@@ -253,7 +253,8 @@ async function handleMessage(sock, message) {
     }
 
     const userId = message.key.participant || (message.key.fromMe ? 'me' : 'unknown');
-    if (!limiter.allow(userId)) {
+    // The owner sets up a scrim with many commands in a row.
+    if (!message.key.fromMe && !limiter.allow(userId)) {
         console.warn(`Rate limited: ${userId}`);
         return; // Silently, so a flood is not amplified into a reply per message.
     }
