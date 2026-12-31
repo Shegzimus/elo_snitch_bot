@@ -134,31 +134,37 @@ def test_only_custom_lobbies_are_accepted(monkeypatch, status, info, refusal):
 
 # --- reports -------------------------------------------------------------------
 
+def stored(changes=None, match_id="EUW1_1", score=None):
+    """A scrim as fetch_scrims() returns it, as far as the reports without roles need."""
+    scrim = parse_scrim(match_id, lobby(changes))
+    players = [{**p, "minutes": 30, "grade_score": score} for p in scrim["players"]]
+    return {**scrim, "players": players, "uploaded_at": datetime(2026, 12, 29)}
+
+
 def test_scoreboard_picks_the_best_and_the_feeder():
-    board = scoreboard(parse_scrim("EUW1_1", lobby({
+    board = scoreboard(stored({
         2: {"NUM_DEATHS": "11", "CHAMPIONS_KILLED": "4", "ASSISTS": "2", "SKIN": "MissFortune"},
-        7: {"NUM_DEATHS": "0"}, 8: {"TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "30000"}})))
+        7: {"NUM_DEATHS": "0"}, 8: {"TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "30000"}}))
     assert (board["minutes"], board["best"]["name"], board["best"]["kda"]) == (30, "P7", 8.0)
     assert (board["feeder"]["name"], board["feeder"]["champion"], board["feeder"]["kda"]) == ("P2", "Miss Fortune", 0.55)
     assert board["players"][0]["name"] == "P8"
-    assert scoreboard(parse_scrim("EUW1_1", lobby()))["feeder"] is None
+    assert scoreboard(stored())["feeder"] is None
 
 
 def test_summary_adds_up_every_scrim_of_a_person():
-    newer = parse_scrim("EUW1_2", lobby({0: {"RIOT_ID_GAME_NAME": "New name", "CHAMPIONS_KILLED": "0"}}))
-    older = parse_scrim("EUW1_1", lobby({0: {"WIN": "Win", "TEAM": "200", "SKIN": "Ahri"},
-                                         5: {"WIN": "Fail", "TEAM": "100"}}))
+    newer = stored({0: {"RIOT_ID_GAME_NAME": "New name", "CHAMPIONS_KILLED": "0"}}, "EUW1_2", score=95)
+    older = stored({0: {"WIN": "Win", "TEAM": "200", "SKIN": "Ahri"}, 5: {"WIN": "Fail", "TEAM": "100"}}, score=55)
     # The older game was uploaded later, as with a backlog.
     newer["uploaded_at"], older["uploaded_at"] = datetime(2026, 12, 29), datetime(2027, 1, 3)
     summary = next(s for s in player_summaries([newer, older]) if s["name"] == "New name")
-    assert summary == {"puuid": "id0", "name": "New name", "since": "2026/12/29", "games": 2, "wins": 1, "losses": 1, "win_rate": 50, "kda": 1.5,
+    assert summary == {"puuid": "id0", "name": "New name", "since": "2026/12/29", "games": 2, "wins": 1, "losses": 1, "win_rate": 50, "grade": "A", "kda": 1.5,
                        "damage_share": 0.2, "cs_per_minute": 6.0,
                        "champions": [{"name": "Lux", "games": 1}, {"name": "Ahri", "games": 1}]}
 
 
 def test_opted_out_players_are_not_shown(monkeypatch):
     monkeypatch.setattr(scrims, "OPTED_OUT", {"p0"})
-    scrim = {**parse_scrim("EUW1_1", lobby()), "uploaded_at": datetime(2026, 12, 29)}
+    scrim = stored()
     assert len(scoreboard(scrim)["players"]) == 9 and scoreboard(scrim)["teams"]["blue"]["kills"] == 20
     assert "P0" not in [s["name"] for s in player_summaries([scrim])]
 
@@ -200,6 +206,18 @@ def test_scrims_are_listed_by_game_number_not_upload_order(engine, tmp_path):
         path = write_replay(tmp_path / "a", lobby({0: {"GOLD_EARNED": str(number)}}))
         assert import_replay(engine, path, f"EUW1-{number}.rofl")["status"] == "saved"
     assert [s["match_id"] for s in fetch_scrims(engine)] == ["EUW1_1000000", "EUW1_300000", "EUW1_200000"]
+
+
+def test_grades_reach_the_reply_and_the_snapshot(engine, tmp_path):
+    great = {"CHAMPIONS_KILLED": "20", "NUM_DEATHS": "0", "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "90000", "MINIONS_KILLED": "350"}
+    awful = {"CHAMPIONS_KILLED": "0", "ASSISTS": "1", "NUM_DEATHS": "15", "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "4000", "MINIONS_KILLED": "60"}
+    path = write_replay(tmp_path / "a", lobby({2: great, 7: awful, 8: {"TEAM_POSITION": ""}}))
+    board = import_replay(engine, path, NAME)["scrim"]
+    grades = {p["name"]: p["grade"] for p in board["players"]}
+    assert (grades["P2"], grades["P7"], grades["P8"]) == ("S+", "D", None)  # P2 lost, which does not matter.
+    snapshot = json.loads((tmp_path / "data/scrims/latest.json").read_text())
+    assert snapshot["recent"][0] == board
+    assert {p["name"]: p["grade"] for p in snapshot["players"]} == grades
 
 
 def test_a_refused_replay_is_not_stored(engine, tmp_path):

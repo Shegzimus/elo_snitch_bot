@@ -60,6 +60,15 @@ test('formatScoreboard puts the winner first and names the highlights', () => {
     assert.doesNotMatch(formatScoreboard({ ...scrim, players: [], best: null, feeder: null }), /undefined|Best KDA/);
 });
 
+test('grades appear once a snapshot has them', () => {
+    const player = { ...data.players[0], grade: 'A' };
+    assert.match(formatScoreboard({ ...scrim, players: [{ ...best, grade: 'S+' }] }), /Best \(Lux\) 4\/4\/4 - 20% damage - \*S\+\*\n/);
+    assert.match(formatScrimStats({ ...data, players: [player] }, NOW), /2W-1L \(67%\) - \*A\*\n2\.88 KDA/);
+    const links = { '1@lid': { name: 'Carry', puuid: 'id-carry' } };
+    assert.match(formatOwnScrimStats({ ...data, links, players: [player] }, NOW, '1@lid'),
+        /\(67%\)\n\*Average grade:\* A\n\*KDA:\* 2\.88/);
+});
+
 test('formatReceived says how many replays are ahead', () => {
     assert.match(formatReceived(0), /received\. Processing it now/);
     assert.match(formatReceived(1), /after 1 other replay\./);

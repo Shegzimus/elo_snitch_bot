@@ -49,6 +49,14 @@ function parseLink(body) {
     return found ? { action: found[1].toLowerCase(), riotId: found[2] ?? '' } : null;
 }
 
+/**
+ * True for a mistyped scrim command, like "!scrimstatsall". These have several
+ * forms, so they get a hint where other near misses get silence.
+ */
+function isScrimTypo(body) {
+    return typeof body === 'string' && /^!scrim/i.test(body.trim()) && !parseCommand(body);
+}
+
 // Written by elo_tracker.py's get_current_date_time() as
 // datetime.now().strftime("%Y-%m-%d_%H-%M-%S") -- local wall-clock, no zone.
 // The pipeline and the bot run on the same machine, so reading it back as local
@@ -340,6 +348,7 @@ module.exports = {
     formatTopElo,
     formatWanted,
     formatWinrate,
+    isScrimTypo,
     numbered,
     parseCommand,
     parseLink,

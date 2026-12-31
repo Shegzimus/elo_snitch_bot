@@ -12,11 +12,11 @@ const dotenv = require('dotenv');
 const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
-const { formatHelp, parseCommand, parseLink } = require('./format');
+const { formatHelp, isScrimTypo, parseCommand, parseLink } = require('./format');
 const { runScript } = require('./python');
 const { MAX_BYTES, createQueue, importReplay } = require('./replays');
 const {
-    HOW_TO_LINK, formatImport, formatLink, formatReceived,
+    HOW_TO_LINK, SCRIM_HINT, formatImport, formatLink, formatReceived,
 } = require('./scrim_format');
 const {
     isIgnoredChat, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
@@ -208,7 +208,8 @@ async function handleMessage(sock, message) {
     const body = messageText(message);
     const command = parseCommand(body);
     const link = parseLink(body);
-    if (!command && !link) {
+    const typo = isScrimTypo(body);
+    if (!command && !link && !typo) {
         return; // Ordinary conversation. Say nothing.
     }
 
@@ -218,14 +219,17 @@ async function handleMessage(sock, message) {
         return; // Silently, so a flood is not amplified into a reply per message.
     }
 
-    const name = command ?? `!${link.action}`;
+    const name = command ?? (link ? `!${link.action}` : 'unknown scrim command');
     console.log(`${name} from ${userId}`);
     const reply = (text) => sock.sendMessage(GROUP_ID, { text }, { quoted: message });
     try {
         const sender = senderId(message, sock.user?.lid);
-        const report = link
-            ? await handleLink(message, sender, link)
-            : await runCommand(command, { sender });
+        let report = SCRIM_HINT;
+        if (link) {
+            report = await handleLink(message, sender, link);
+        } else if (command) {
+            report = await runCommand(command, { sender });
+        }
         if (report) {
             await reply(report);
         }

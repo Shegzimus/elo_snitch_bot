@@ -73,6 +73,8 @@ elo_snitch_bot/
 │   │   ├── weekly_stats.py    # Weekly leaderboards and streaks
 │   │   ├── match_history.py   # Recent games and worst KDAs
 │   │   ├── scrims.py          # Custom-lobby scrims from replay files
+│   │   ├── grades.py          # Grades from D to S+ for scrim games
+│   │   ├── grade_baseline.py  # Makes grade_baseline.json (run by hand)
 │   │   └── links.py           # Which League account belongs to which WhatsApp
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
@@ -171,7 +173,7 @@ in direct messages.
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!scrims` | The five most recent scrims |
 | `!scrims top` | Everyone with at least 3 scrims in that role, next to the average of the opponents they faced. Also `jungle`, `mid`, `adc` and `support` |
-| `!scrimstats` | Your own record since the first upload you appear in: wins, KDA, damage share and CS |
+| `!scrimstats` | Your own record since the first upload you appear in: wins, average grade, KDA, damage share and CS |
 | `!scrimstats all` | The same for everyone |
 | `!link Name#TAG` | Link your WhatsApp to your Riot ID, which `!scrimstats` needs |
 | `!unlink` | Remove your link. The account the bot runs on can remove anyone's with `!unlink Name#TAG` |
@@ -198,6 +200,11 @@ confirms it, stores the game and replies with a scoreboard.
 - Replays carry no date. Scrims are ordered by Riot's game number.
 - To leave someone out, add their Riot name in lower case to `OPTED_OUT` in
   `src/python/scrims.py`.
+- Every player gets a grade from D to S+ (`src/python/grades.py`). It is our own, since
+  Riot's is not in the replay. It compares the game with about 200 ranked games of the
+  group in the same role: S+ beats 97% of them, S 90%, A 70%, B 40% and C 15%. Winning
+  does not count. To change what a role is judged by, edit `WEIGHTS` and run
+  `grade_baseline.py build` again.
 
 ### Tests
 

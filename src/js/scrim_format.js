@@ -6,6 +6,8 @@ const { numbered, plural, updatedLine } = require('./format');
 const percent = (share) => `${Math.round(share * 100)}%`;
 const thousands = (amount) => `${(amount / 1000).toFixed(1)}k`;
 const score = (player) => `${player.kills}/${player.deaths}/${player.assists}`;
+// Older snapshots have no grades.
+const graded = (player, text) => (player.grade ? text(player.grade) : '');
 const other = (side) => (side === 'blue' ? 'red' : 'blue');
 
 /** The reply to a newly stored replay. */
@@ -22,7 +24,7 @@ function formatScoreboard(scrim) {
     for (const side of [winner, other(winner)]) {
         message += `\n*${side.toUpperCase()}*\n`;
         for (const player of scrim.players.filter(({ team }) => team === side)) {
-            message += `${player.name} (${player.champion}) ${score(player)} - ${percent(player.damage_share)} damage\n`;
+            message += `${player.name} (${player.champion}) ${score(player)} - ${percent(player.damage_share)} damage${graded(player, (grade) => ` - *${grade}*`)}\n`;
         }
     }
 
@@ -85,7 +87,7 @@ function formatScrimStats(data, now = new Date()) {
         return `*SCRIM STATS*\n${NO_SCRIMS}`;
     }
     return `*SCRIM STATS* (${plural(data.total, 'scrim')})\n\n${numbered(data.players, (player) =>
-        `*${player.name}* - ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
+        `*${player.name}* - ${player.wins}W-${player.losses}L (${player.win_rate}%)${graded(player, (grade) => ` - *${grade}*`)}\n` +
         `${player.kda.toFixed(2)} KDA, ${percent(player.damage_share)} damage, ${player.cs_per_minute.toFixed(1)} CS/min\n`)}${updatedLine(data.timestamp, now).trimStart()}`;
 }
 
@@ -120,6 +122,7 @@ function formatOwnScrimStats(data, now = new Date(), sender = null) {
     }
     return `*${player.name.toUpperCase()} IN SCRIMS SINCE ${player.since}*\n\n` +
         `*Record:* ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
+        graded(player, (grade) => `*Average grade:* ${grade}\n`) +
         `*KDA:* ${player.kda.toFixed(2)}\n` +
         `*Damage:* ${percent(player.damage_share)} of the team\n` +
         `*CS:* ${player.cs_per_minute.toFixed(1)} per minute\n${updatedLine(data.timestamp, now)}`;
@@ -136,6 +139,8 @@ function formatLink(result) {
     return result.reason;
 }
 
+const SCRIM_HINT = 'I don\'t know that one. Try !scrims, !scrims top (or jungle, mid, adc, support), !scrimstats or !scrimstats all.';
+
 module.exports = {
-    HOW_TO_LINK, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    HOW_TO_LINK, SCRIM_HINT, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 };

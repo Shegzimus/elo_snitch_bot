@@ -20,6 +20,7 @@ const {
     formatTopElo,
     formatWanted,
     formatWinrate,
+    isScrimTypo,
     parseCommand,
     parseLink,
     parseTimestamp,
@@ -371,4 +372,13 @@ test('parseCommand knows the roles and their other names', () => {
     assert.strictEqual(parseCommand('!scrims bot'), '!scrims adc');
     assert.strictEqual(parseCommand('!scrims supp'), '!scrims support');
     assert.strictEqual(parseCommand('!scrims tomorrow?'), null);
+});
+
+test('isScrimTypo catches near misses of the scrim commands only', () => {
+    for (const body of ['!scrimstatsall', '!scrimstats please', '!scrims toplane', '!Scrim']) {
+        assert.strictEqual(isScrimTypo(body), true, body);
+    }
+    for (const body of ['!scrimstats all', '!scrims', '!scrims jg', 'any scrims?', 'what does !scrims do', '!topelo2', null]) {
+        assert.strictEqual(isScrimTypo(body), false, String(body));
+    }
 });

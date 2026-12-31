@@ -22,6 +22,7 @@ from sqlalchemy import text
 
 import config
 from elo_tracker import get_current_date_time
+from grades import ROLES, grade_score, letter
 from logger_config import setup_logger
 from match_history import MAX_KDA, MIN_DEATHS, champion_name
 
@@ -40,7 +41,6 @@ SIDES = {"100": "blue", "200": "red"}
 
 # Fewer games than this in a role say more about the matchup than the player.
 MIN_ROLE_GAMES: int = 3
-ROLES = {"TOP": "top", "JUNGLE": "jungle", "MIDDLE": "mid", "BOTTOM": "adc", "UTILITY": "support"}
 # What each role is judged by: label, the value for one game, and how to show it.
 # The replay's Missions_ fields are left out, some hold impossible values.
 ROLE_STATS = {
@@ -274,6 +274,12 @@ def fetch_scrims(db_connection: object) -> List[dict]:
         by_match.setdefault(player["match_id"], []).append(player)
     for scrim in scrims:
         scrim["players"] = by_match.get(scrim["match_id"], [])
+        for player in scrim["players"]:
+            player["minutes"] = scrim["duration_seconds"] / 60
+            player["team_kills"] = scrim["teams"][player["team"]]["kills"]
+            # Worked out on every read, so new weights apply to old scrims too.
+            role = ROLES.get(player["position"])
+            player["grade_score"] = grade_score(role, player) if role else None
     # Replays carry no date, but Riot numbers games in the order they are created.
     return sorted(scrims, key=lambda scrim: int(scrim["match_id"].split("_")[1]), reverse=True)
 
@@ -311,8 +317,14 @@ def player_kda(player: dict) -> float:
     return kda(player["kills"], player["deaths"], player["assists"])
 
 
+def average_grade(played: List[dict]) -> Optional[str]:
+    """The grade of the average score, or None if no game could be graded."""
+    scores = [game["grade_score"] for game in played if game["grade_score"] is not None]
+    return letter(sum(scores) / len(scores)) if scores else None
+
+
 def scoreboard(scrim: dict) -> dict:
-    """One scrim as the bot shows it."""
+    """One scrim from fetch_scrims() as the bot shows it."""
     players = sorted(filter(is_visible, scrim["players"]), key=lambda p: (-p["damage"], p["riot_name"].lower()))
     rows = [{
         "name": p["riot_name"],
@@ -326,6 +338,7 @@ def scoreboard(scrim: dict) -> dict:
         "damage": p["damage"],
         "damage_share": round(p["damage_share"], 3),
         "seconds_dead": p["seconds_dead"],
+        "grade": average_grade([p]),
     } for p in players]
     # Same rule as !feeders.
     fed = [row for row in rows if row["deaths"] >= MIN_DEATHS and row["kda"] < MAX_KDA]
@@ -345,8 +358,7 @@ def player_summaries(scrims: List[dict]) -> List[dict]:
     games: Dict[str, List[dict]] = {}
     for scrim in scrims:
         for player in filter(is_visible, scrim["players"]):
-            games.setdefault(player["puuid"], []).append({
-                **player, "minutes": scrim["duration_seconds"] / 60, "uploaded_at": scrim["uploaded_at"]})
+            games.setdefault(player["puuid"], []).append({**player, "uploaded_at": scrim["uploaded_at"]})
 
     summaries = []
     for puuid, played in games.items():
@@ -363,6 +375,7 @@ def player_summaries(scrims: List[dict]) -> List[dict]:
             "wins": wins,
             "losses": len(played) - wins,
             "win_rate": round(100 * wins / len(played)),
+            "grade": average_grade(played),
             "kda": round(kda(total("kills"), total("deaths"), total("assists")), 2),
             "damage_share": round(total("damage_share") / len(played), 3),
             "cs_per_minute": round(total("cs") / total("minutes"), 1),
@@ -382,8 +395,7 @@ def role_rankings(scrims: List[dict]) -> Dict[str, List[dict]]:
     games: Dict[str, Dict[str, List[dict]]] = {role: {} for role in ROLES.values()}
     faced: Dict[str, Dict[str, List[dict]]] = {role: {} for role in ROLES.values()}
     for scrim in scrims:
-        players = [{**p, "minutes": scrim["duration_seconds"] / 60, "team_kills": scrim["teams"][p["team"]]["kills"]}
-                   for p in scrim["players"] if is_visible(p) and p["position"] in ROLES]
+        players = [p for p in scrim["players"] if is_visible(p) and p["position"] in ROLES]
         for player in players:
             role = ROLES[player["position"]]
             games[role].setdefault(player["puuid"], []).append(player)
@@ -450,7 +462,9 @@ def import_replay(db_connection: object, path: str, file_name: str) -> dict:
     if stored_as is not None:
         return {"status": "duplicate", "match_id": stored_as}
     write_snapshot(db_connection)
-    return {"status": "saved", "scrim": scoreboard(scrim)}
+    # Read back, because the grades need more than the columns parse_scrim fills.
+    stored = next(s for s in fetch_scrims(db_connection) if s["match_id"] == scrim["match_id"])
+    return {"status": "saved", "scrim": scoreboard(stored)}
 
 
 def main() -> None:
