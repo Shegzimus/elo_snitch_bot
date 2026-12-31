@@ -197,6 +197,9 @@ test('formatLink shows the usual roles and those for this evening', () => {
     assert.strictEqual(roles(['mid', 'fill']), 'Roles for A: mid, fill.');
     assert.strictEqual(roles(['jungle'], ['adc', 'mid']), 'This evening A plays: adc, mid.\nRoles for A: jungle.');
     assert.match(roles(null), /^A has no usual roles yet\. Set them with !roles/);
+    assert.strictEqual(formatLink({ status: 'today', name: 'A', today: ['mid', 'adc'] }), 'This evening A plays: mid, adc.');
+    assert.match(formatLink({ status: 'today', name: 'A', today: null }), /^A has not set any roles for this evening\./);
+    assert.strictEqual(formatLink({ status: 'today_off', name: 'A', today: null }), 'A has deregistered from scrims this evening.');
 });
 
 test('mentions lists tagged people, also with disappearing messages', () => {

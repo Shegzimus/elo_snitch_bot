@@ -139,13 +139,15 @@ def test_today_beats_the_usual_roles_until_the_next_morning(engine):
     link(engine, 1, "P0")
     links.run(engine, "roles", "1@lid", "jungle mid")
     assert links.run(engine, "today", "1@lid", "adc") == {
-        "status": "roles", "name": "P0", "roles": ["jungle", "mid"], "today": ["adc"]}
+        "status": "today", "name": "P0", "today": ["adc"]}
+    assert links.run(engine, "roles", "1@lid")["today"] == ["adc"]
     assert choices(engine, "p0") == {"adc": 0}
     with engine.begin() as connection:
         connection.execute(text("UPDATE links SET today_until = :past"), {"past": datetime.now() - timedelta(minutes=1)})
     assert choices(engine, "p0") == {"jungle": 0, "mid": 1} and links.run(engine, "today", "1@lid")["today"] is None
     links.run(engine, "today", "1@lid", "top")
-    assert links.run(engine, "today", "1@lid", "OFF")["today"] is None and choices(engine, "p0") == {"jungle": 0, "mid": 1}
+    assert links.run(engine, "today", "1@lid", "OFF") == {"status": "today_off", "name": "P0", "today": None}
+    assert choices(engine, "p0") == {"jungle": 0, "mid": 1}
 
 
 def test_an_evening_ends_at_six():
