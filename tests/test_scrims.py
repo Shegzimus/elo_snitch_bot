@@ -208,6 +208,17 @@ def test_scrims_are_listed_by_game_number_not_upload_order(engine, tmp_path):
     assert [s["match_id"] for s in fetch_scrims(engine)] == ["EUW1_1000000", "EUW1_300000", "EUW1_200000"]
 
 
+def test_snapshot_has_the_day_of_the_first_upload(engine, tmp_path):
+    first_upload = lambda: json.loads((tmp_path / "data/scrims/latest.json").read_text())["first_upload"]
+    scrims.write_snapshot(engine)
+    assert first_upload() is None
+    upload(engine, tmp_path, 1000001)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE scrims SET uploaded_at = '2026-12-28 23:59'"))
+    upload(engine, tmp_path, 1000002, {0: {"GOLD_EARNED": "1"}})
+    assert first_upload() == "2026-12-28"
+
+
 def test_grades_reach_the_reply_and_the_snapshot(engine, tmp_path):
     great = {"CHAMPIONS_KILLED": "20", "NUM_DEATHS": "0", "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "90000", "MINIONS_KILLED": "350"}
     awful = {"CHAMPIONS_KILLED": "0", "ASSISTS": "1", "NUM_DEATHS": "15", "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": "4000", "MINIONS_KILLED": "60"}

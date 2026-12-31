@@ -432,6 +432,8 @@ def write_snapshot(db_connection: object) -> None:
     snapshot = {
         "timestamp": timestamp,
         "total": len(scrims),
+        # The day the first replay was uploaded, for people without any scrims.
+        "first_upload": min(scrim["uploaded_at"] for scrim in scrims).strftime("%Y-%m-%d") if scrims else None,
         "recent": [scoreboard(scrim) for scrim in scrims[:RECENT_GAMES]],
         "players": player_summaries(scrims),
         "roles": role_rankings(scrims),

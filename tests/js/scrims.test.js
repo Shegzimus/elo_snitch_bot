@@ -144,6 +144,8 @@ test('!scrimstats answers whoever asked', async () => {
     assert.match(await ask('1@lid'),
         /^\*CARRY IN SCRIMS SINCE 2026\/08\/01\*\n\n\*Record:\* 2W-1L \(67%\)\n\*KDA:\* 2\.88\n\*Damage:\* 41% of the team\n\*CS:\* 8\.1 per minute\n\n_Last updated/);
     assert.strictEqual(await ask('2@lid'), 'No scrims saved for Newcomer yet.');
+    assert.strictEqual(formatOwnScrimStats({ ...data, links, first_upload: '2026-08-01' }, NOW, '2@lid'),
+        "You haven't played in any scrims since 2026-08-01.");
     for (const stranger of ['3@lid', null]) {
         assert.match(await ask(stranger), /don't know your League account yet\.\nSend !link followed by your Riot ID/);
     }

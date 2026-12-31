@@ -118,7 +118,10 @@ function formatOwnScrimStats(data, now = new Date(), sender = null) {
     }
     const player = link.puuid && data.players.find(({ puuid }) => puuid === link.puuid);
     if (!player) {
-        return `No scrims saved for ${link.name} yet.`;
+        // Nobody has uploaded a scrim, or the snapshot is from before it had the date.
+        return data.first_upload
+            ? `You haven't played in any scrims since ${data.first_upload}.`
+            : `No scrims saved for ${link.name} yet.`;
     }
     return `*${player.name.toUpperCase()} IN SCRIMS SINCE ${player.since}*\n\n` +
         `*Record:* ${player.wins}W-${player.losses}L (${player.win_rate}%)\n` +
