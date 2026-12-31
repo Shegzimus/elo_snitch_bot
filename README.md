@@ -73,6 +73,12 @@ elo_snitch_bot/
 │   │   ├── weekly_stats.py    # Weekly leaderboards and streaks
 │   │   ├── match_history.py   # Recent games and worst KDAs
 │   │   ├── scrims.py          # Custom-lobby scrims from replay files
+│   │   ├── lobby.py           # !lobby: who is playing, and saving the teams
+│   │   ├── balancer.py        # Finds the fairest teams (pure, tested)
+│   │   ├── ratings.py         # Player strength from rank and scrim results
+│   │   ├── ranks.py           # Current ranks, also of people not on the sheet
+│   │   ├── grades.py          # Grades from D to S+ for scrim games
+│   │   ├── grade_baseline.py  # Makes grade_baseline.json (run by hand)
 │   │   └── links.py           # Which League account belongs to which WhatsApp
 │   └── js/               # WhatsApp bot
 │       ├── bot.js             # Client wiring and event handlers
@@ -122,6 +128,10 @@ docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/004_create_scrims.sql
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/005_create_links.sql
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/006_create_lobbies.sql
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/007_add_match_stats.sql
 ```
 5. Start the WhatsApp bot (from the repo root) — see [WhatsApp Bot](#whatsapp-bot)
    for the first-run QR pairing:
@@ -171,8 +181,11 @@ in direct messages.
 | `!feeders` | The five worst KDAs below 0.8 from ranked games in the last 24 hours, one per player |
 | `!scrims` | The five most recent scrims |
 | `!scrims top` | Everyone with at least 3 scrims in that role, next to the average of the opponents they faced. Also `jungle`, `mid`, `adc` and `support` |
-| `!scrimstats` | Your own record since the first upload you appear in: wins, KDA, damage share and CS |
+| `!scrimstats` | Your own record since the first upload you appear in: wins, average grade, KDA, damage share and CS |
 | `!scrimstats all` | The same for everyone |
+| `!lobby <players>` | Two balanced teams with roles from 10 tagged or named players. `!lobby next` shows other teams and `!lobby swap endar, k4t` replaces someone. `josh:mid/top` sets roles for one lobby. Only for the owner of the bot |
+| `!roles jungle adc mid` | Every role you play, best first. Lobbies never put you anywhere else, unless you end with `fill`. Without it the bot guesses from your scrims |
+| `!today adc` | The same for this evening only, until 6:00. `!today off` clears it |
 | `!link Name#TAG` | Link your WhatsApp to your Riot ID, which `!scrimstats` needs |
 | `!unlink` | Remove your link. The account the bot runs on can remove anyone's with `!unlink Name#TAG` |
 | `!help` | The command list |
@@ -198,6 +211,11 @@ confirms it, stores the game and replies with a scoreboard.
 - Replays carry no date. Scrims are ordered by Riot's game number.
 - To leave someone out, add their Riot name in lower case to `OPTED_OUT` in
   `src/python/scrims.py`.
+- Every player gets a grade from D to S+ (`src/python/grades.py`). It is our own, since
+  Riot's is not in the replay. It compares the game with about 200 ranked games of the
+  group in the same role: S+ beats 97% of them, S 90%, A 70%, B 40% and C 15%. Winning
+  does not count. To change what a role is judged by, edit `WEIGHTS` and run
+  `grade_baseline.py build` again.
 
 ### Tests
 
@@ -306,6 +324,8 @@ psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 psql "$NEON_URL" -f sql/migrations/003_create_matches.sql
 psql "$NEON_URL" -f sql/migrations/004_create_scrims.sql
 psql "$NEON_URL" -f sql/migrations/005_create_links.sql
+psql "$NEON_URL" -f sql/migrations/006_create_lobbies.sql
+psql "$NEON_URL" -f sql/migrations/007_add_match_stats.sql
 ```
 
 Then create the app and its volume. The volume must be in

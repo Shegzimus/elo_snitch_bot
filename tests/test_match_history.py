@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 import match_history
+from grades import grade_score
 from match_history import champion_name, collect_games, parse_game, worst_games
 
 ENDED = datetime(2026, 12, 28, 13, 0, 0)
@@ -38,7 +39,19 @@ def game(key, kills, deaths, assists, match_id="m", **extra):
 def test_parse_game_reads_the_right_player():
     row = parse_game("m1", match("someone", "u1"), ONE)
     assert row == {"match_id": "m1", "player_key": 1, "queue_type": "RANKED_SOLO_5x5", "champion": "Ivern",
-                   "kills": 1, "deaths": 6, "assists": 2, "won": False, "duration_seconds": 1591, "ended_at": ENDED}
+                   "kills": 1, "deaths": 6, "assists": 2, "won": False, "duration_seconds": 1591, "ended_at": ENDED,
+                   "role": None, "stats": None}  # An old game without the numbers for a grade.
+
+
+def test_parse_game_keeps_the_role_and_what_a_grade_needs():
+    numbers = {"totalMinionsKilled": 150, "neutralMinionsKilled": 10, "totalDamageDealtToChampions": 9000,
+               "damageDealtToTurrets": 1, "damageDealtToEpicMonsters": 2, "visionScore": 3, "timeCCingOthers": 4}
+    full = match("someone", "u1", "enemy")
+    for player, team in zip(full["info"]["participants"], (100, 100, 200)):
+        player.update(numbers, teamId=team, teamPosition="BOTTOM")
+    row = parse_game("m1", full, ONE)
+    assert (row["role"], row["stats"]["team_kills"], row["stats"]["damage_share"]) == ("adc", 2, 0.5)
+    assert 0 <= grade_score(row["role"], row["stats"]) <= 100
 
 
 def test_remakes_and_other_queues_are_ignored():

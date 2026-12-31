@@ -20,8 +20,11 @@ const {
     formatTopElo,
     formatWanted,
     formatWinrate,
+    isScrimTypo,
     parseCommand,
     parseLink,
+    parseLobby,
+    parseRoles,
     parseTimestamp,
     updatedLine,
 } = require('../../src/js/format');
@@ -348,8 +351,8 @@ test('formatFeeders only clears everyone while the data is fresh', () => {
 test('formatHelp lists the scrim commands in their own section', () => {
     const sections = Object.fromEntries(formatHelp().split('\n\n').slice(1)
         .map((section) => [section.split('\n')[0], section.match(/^!\w+( all| top)?/gm)]));
-    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrims top', '!scrimstats', '!scrimstats all']);
-    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES.filter((name) => !/^!scrims (?!top)/.test(name)), '!link', '!unlink'].sort());
+    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrims top', '!scrimstats', '!scrimstats all', '!lobby']);
+    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES.filter((name) => !/^!scrims (?!top)/.test(name)), '!link', '!lobby', '!roles', '!today', '!unlink'].sort());
 });
 
 test('parseLink reads the Riot ID as typed, spaces included', () => {
@@ -371,4 +374,33 @@ test('parseCommand knows the roles and their other names', () => {
     assert.strictEqual(parseCommand('!scrims bot'), '!scrims adc');
     assert.strictEqual(parseCommand('!scrims supp'), '!scrims support');
     assert.strictEqual(parseCommand('!scrims tomorrow?'), null);
+});
+
+test('isScrimTypo catches near misses of the scrim commands only', () => {
+    for (const body of ['!scrimstatsall', '!scrimstats please', '!scrims toplane', '!Scrim']) {
+        assert.strictEqual(isScrimTypo(body), true, body);
+    }
+    for (const body of ['!scrimstats all', '!scrims', '!scrims jg', 'any scrims?', 'what does !scrims do', '!topelo2', null]) {
+        assert.strictEqual(isScrimTypo(body), false, String(body));
+    }
+});
+
+test('parseLobby reads players over several lines, next and swap', () => {
+    assert.deepStrictEqual(parseLobby('!Lobby @1234567 @7654321\nchibz, josh'), { action: 'new', players: '@1234567 @7654321\nchibz, josh' });
+    assert.deepStrictEqual(parseLobby('!lobby\nchibz\njosh'), { action: 'new', players: 'chibz\njosh' });
+    assert.deepStrictEqual(parseLobby('!lobby'), { action: 'new', players: '' });
+    assert.deepStrictEqual(parseLobby('!lobby Next '), { action: 'next', players: '' });
+    assert.deepStrictEqual(parseLobby('!lobby swap Endar, k4t'), { action: 'swap', players: 'Endar, k4t' });
+    for (const body of ['!lobbyist', 'who is in the !lobby', null]) {
+        assert.strictEqual(parseLobby(body), null, String(body));
+    }
+});
+
+test('parseRoles reads !roles and !today as typed', () => {
+    assert.deepStrictEqual(parseRoles('!Roles jungle adc mid'), { action: 'roles', roles: 'jungle adc mid' });
+    assert.deepStrictEqual(parseRoles('!roles'), { action: 'roles', roles: '' });
+    assert.deepStrictEqual(parseRoles(' !TODAY off'), { action: 'today', roles: 'off' });
+    for (const body of ['!rolesmid', 'scrims !today?', '!todays', null]) {
+        assert.strictEqual(parseRoles(body), null, String(body));
+    }
 });

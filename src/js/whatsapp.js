@@ -23,6 +23,12 @@ function messageText(message) {
     return content?.conversation || content?.extendedTextMessage?.text || null;
 }
 
+/** The WhatsApp ids of everyone tagged in a message. */
+function mentions(message) {
+    const content = message?.message?.ephemeralMessage?.message ?? message?.message;
+    return content?.extendedTextMessage?.contextInfo?.mentionedJid ?? [];
+}
+
 /** The name and size of a League replay sent as a document, or null for anything else. */
 function replayDocument(message) {
     const content = message?.message?.ephemeralMessage?.message ?? message?.message;
@@ -89,5 +95,5 @@ function isIgnoredChat(jid, groupId) {
 }
 
 module.exports = {
-    MAX_DELAY_MS, isIgnoredChat, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
+    MAX_DELAY_MS, isIgnoredChat, mentions, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
 };

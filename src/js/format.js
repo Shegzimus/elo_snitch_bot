@@ -49,6 +49,34 @@ function parseLink(body) {
     return found ? { action: found[1].toLowerCase(), riotId: found[2] ?? '' } : null;
 }
 
+/** Read "!roles jungle adc" or "!today adc", or null for anything else. */
+function parseRoles(body) {
+    const found = typeof body === 'string' && /^!(roles|today)(?:\s+(.+))?$/i.exec(body.trim());
+    return found ? { action: found[1].toLowerCase(), roles: found[2] ?? '' } : null;
+}
+
+/** Read "!lobby <players>", "!lobby next" or "!lobby swap <out>, <in>". Players may be on several lines. */
+function parseLobby(body) {
+    const found = typeof body === 'string' && /^!lobby(?:\s+([\s\S]+))?$/i.exec(body.trim());
+    if (!found) {
+        return null;
+    }
+    const players = found[1] ?? '';
+    if (/^next$/i.test(players)) {
+        return { action: 'next', players: '' };
+    }
+    const swapped = /^swap(?:\s+([\s\S]+))?$/i.exec(players);
+    return swapped ? { action: 'swap', players: swapped[1] ?? '' } : { action: 'new', players };
+}
+
+/**
+ * True for a mistyped scrim command, like "!scrimstatsall". These have several
+ * forms, so they get a hint where other near misses get silence.
+ */
+function isScrimTypo(body) {
+    return typeof body === 'string' && /^!scrim/i.test(body.trim()) && !parseCommand(body);
+}
+
 // Written by elo_tracker.py's get_current_date_time() as
 // datetime.now().strftime("%Y-%m-%d_%H-%M-%S") -- local wall-clock, no zone.
 // The pipeline and the bot run on the same machine, so reading it back as local
@@ -316,12 +344,15 @@ _SR only_
 !scrims top - Best in a role _(or jungle, mid, adc, support)_
 !scrimstats - Your own record in scrims
 !scrimstats all - Everyone's record in scrims
+!lobby - Balanced teams from 10 players _(owner of the bot only)_
 _To add a scrim, send its .rofl replay here as a document and keep the original file name._
 
 *Your account*
 _Needed once, for your own !scrimstats_
 !link Name#TAG - Link your WhatsApp to your Riot ID
 !unlink - Remove the link
+!roles jungle adc mid - Every role you play, best first _(end with fill for any)_
+!today adc - Only for this evening _(!today off to clear)_
 
 *Other*
 !help - This message`;
@@ -340,9 +371,12 @@ module.exports = {
     formatTopElo,
     formatWanted,
     formatWinrate,
+    isScrimTypo,
     numbered,
     parseCommand,
     parseLink,
+    parseLobby,
+    parseRoles,
     parseTimestamp,
     plural,
     updatedLine,

@@ -10,9 +10,9 @@ const { Readable } = require('stream');
 const { runCommand } = require('../../src/js/commands');
 const { createQueue, importReplay } = require('../../src/js/replays');
 const {
-    formatImport, formatLink, formatOwnScrimStats, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    formatImport, formatLink, formatLobby, formatOwnScrimStats, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 } = require('../../src/js/scrim_format');
-const { replayDocument, senderId } = require('../../src/js/whatsapp');
+const { mentions, replayDocument, senderId } = require('../../src/js/whatsapp');
 
 const STAMP = '2026-08-08_21-32-50';
 const NOW = new Date(2026, 7, 8, 21, 32, 50);
@@ -58,6 +58,15 @@ test('formatScoreboard puts the winner first and names the highlights', () => {
     assert.strictEqual(formatScoreboard(scrim), message);
     assert.doesNotMatch(formatScoreboard({ ...scrim, feeder: null }), /\*Feeder:/);
     assert.doesNotMatch(formatScoreboard({ ...scrim, players: [], best: null, feeder: null }), /undefined|Best KDA/);
+});
+
+test('grades appear once a snapshot has them', () => {
+    const player = { ...data.players[0], grade: 'A' };
+    assert.match(formatScoreboard({ ...scrim, players: [{ ...best, grade: 'S+' }] }), /Best \(Lux\) 4\/4\/4 - 20% damage - \*S\+\*\n/);
+    assert.match(formatScrimStats({ ...data, players: [player] }, NOW), /2W-1L \(67%\) - \*A\*\n2\.88 KDA/);
+    const links = { '1@lid': { name: 'Carry', puuid: 'id-carry' } };
+    assert.match(formatOwnScrimStats({ ...data, links, players: [player] }, NOW, '1@lid'),
+        /\(67%\)\n\*Average grade:\* A\n\*KDA:\* 2\.88/);
 });
 
 test('formatReceived says how many replays are ahead', () => {
@@ -135,6 +144,8 @@ test('!scrimstats answers whoever asked', async () => {
     assert.match(await ask('1@lid'),
         /^\*CARRY IN SCRIMS SINCE 2026\/08\/01\*\n\n\*Record:\* 2W-1L \(67%\)\n\*KDA:\* 2\.88\n\*Damage:\* 41% of the team\n\*CS:\* 8\.1 per minute\n\n_Last updated/);
     assert.strictEqual(await ask('2@lid'), 'No scrims saved for Newcomer yet.');
+    assert.strictEqual(formatOwnScrimStats({ ...data, links, first_upload: '2026-08-01' }, NOW, '2@lid'),
+        "You haven't played in any scrims since 2026-08-01.");
     for (const stranger of ['3@lid', null]) {
         assert.match(await ask(stranger), /don't know your League account yet\.\nSend !link followed by your Riot ID/);
     }
@@ -165,4 +176,32 @@ test('!scrims <role> puts the opponents in brackets', async () => {
         /^\*TOP IN SCRIMS\*\n_Average per game, at least 3 games_\n\n1\. \*A\* - 2W-1L \(67%\)\nTurret damage: 7\.0k \(opponents 2\.0k\)\nCS\/min: 8\.6\n\n_Last updated/);
     assert.match(await ask('!scrims adc', { top, adc: [] }), /^\*ADC IN SCRIMS\*\n\nNobody has played 3 scrims in this role yet\./);
     assert.match(await ask('!scrims mid', undefined), /Nobody has played 3 scrims/); // An older snapshot.
+});
+
+test('formatLobby shows the lanes, who is off role and what was guessed', () => {
+    const lane = (role, blue, red, choice = 0) => ({ role, blue: { name: blue, choice: 0 }, red: { name: red, choice } });
+    const lobby = {
+        blue_chance: 51, even: true, no_rank: ['D'], guessed: [], no_roles: [],
+        lanes: [lane('top', 'A', 'B', 1), lane('jungle', 'C', 'D', 5), lane('mid', 'E', 'F'), lane('adc', 'G', 'H'), lane('support', 'I', 'J')],
+    };
+    assert.strictEqual(formatLobby({ status: 'balanced', lobby }),
+        '*BALANCED LOBBY* - Blue 51% : Red 49%\n_Blue vs Red_\n\n*Top:* A vs B _(2nd choice)_\n*Jungle:* C vs D _(not seen there yet)_\n' +
+        '*Mid:* E vs F\n*ADC:* G vs H\n*Support:* I vs J\n\n8 of 10 on their first choice\n' +
+        '_No rank, so rated from the group average and scrims: D_\n');
+    assert.match(formatLobby({ status: 'balanced', lobby: { ...lobby, even: false } }), /^\*MOST EVEN LOBBY I FOUND\*/);
+    assert.strictEqual(formatLobby({ status: 'rejected', reason: 'Because.' }), 'Because.');
+});
+
+test('formatLink shows the usual roles and those for this evening', () => {
+    const roles = (usual, today = null) => formatLink({ status: 'roles', name: 'A', roles: usual, today });
+    assert.strictEqual(roles(['mid', 'fill']), 'Roles for A: mid, fill.');
+    assert.strictEqual(roles(['jungle'], ['adc', 'mid']), 'This evening A plays: adc, mid.\nRoles for A: jungle.');
+    assert.match(roles(null), /^A has no usual roles yet\. Set them with !roles/);
+});
+
+test('mentions lists tagged people, also with disappearing messages', () => {
+    const extendedTextMessage = { text: '!lobby @1', contextInfo: { mentionedJid: ['1@lid'] } };
+    assert.deepStrictEqual(mentions({ message: { extendedTextMessage } }), ['1@lid']);
+    assert.deepStrictEqual(mentions({ message: { ephemeralMessage: { message: { extendedTextMessage } } } }), ['1@lid']);
+    assert.deepStrictEqual(mentions({ message: { conversation: '!lobby' } }), []);
 });
