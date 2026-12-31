@@ -185,7 +185,8 @@ in direct messages.
 | `!scrimstats all` | The same for everyone |
 | `!lobby <players>` | Two balanced teams with roles from 10 tagged or named players. `!lobby next` shows other teams and `!lobby swap endar, k4t` replaces someone. `josh:mid/top` sets roles for one lobby. Only for the owner of the bot |
 | `!roles jungle adc mid` | Every role you play, best first. Lobbies never put you anywhere else, unless you end with `fill`. Without it the bot guesses from your scrims |
-| `!today adc` | The same for this evening only, until 6:00. `!today off` clears it |
+| `!today adc` | The same for this evening only, until 6:00. `!today off` means you are not playing, so `!lobby` refuses you; `!today on` takes that back |
+| `!register endar:adc, josh:off` | Does `!today` for other people. `!register endar` brings someone back with their usual roles, and `!register @Endar Endar#EUW` links them. Only for the owner of the bot |
 | `!link Name#TAG` | Link your WhatsApp to your Riot ID, which `!scrimstats` needs |
 | `!unlink` | Remove your link. The account the bot runs on can remove anyone's with `!unlink Name#TAG` |
 | `!help` | The command list |

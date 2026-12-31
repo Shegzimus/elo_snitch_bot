@@ -74,7 +74,7 @@ def test_tags_and_names_can_be_mixed(engine):
 def test_all_problems_are_reported_together(engine):
     reason = lobby.run(engine, "new", "@1234567, nobody, pet, P1, p1", "1234567@lid")["reason"]
     assert reason.splitlines() == [
-        "@1234567 has not used !link yet. Type their League name instead.", "I don't know \"nobody\".",
+        "@1234567 is not linked yet. Send !register @1234567 TheirName#TAG first, or type their League name.", "I don't know \"nobody\".",
         "\"pet\" could be Peter, Petra. Type more of the name.", "P1 is in there twice."]
     assert "I count 9" in lobby.run(engine, "new", ",".join(NAMES[:9]))["reason"]
     assert "I count 11" in lobby.run(engine, "new", ",".join(NAMES + ["peter"]))["reason"]
@@ -146,8 +146,52 @@ def test_today_beats_the_usual_roles_until_the_next_morning(engine):
         connection.execute(text("UPDATE links SET today_until = :past"), {"past": datetime.now() - timedelta(minutes=1)})
     assert choices(engine, "p0") == {"jungle": 0, "mid": 1} and links.run(engine, "today", "1@lid")["today"] is None
     links.run(engine, "today", "1@lid", "top")
-    assert links.run(engine, "today", "1@lid", "OFF") == {"status": "today_off", "name": "P0", "today": None}
+    off = {"status": "today_off", "name": "P0", "today": []}
+    assert links.run(engine, "today", "1@lid", "OFF") == links.run(engine, "today", "1@lid") == off
+    assert links.run(engine, "today", "1@lid", "on") == {"status": "today_on", "name": "P0", "today": None}
     assert choices(engine, "p0") == {"jungle": 0, "mid": 1}
+
+
+def test_people_who_deregistered_are_refused_until_they_are_back(engine):
+    link(engine, 1, "P0")
+    link(engine, 2, "P1")
+    everyone = ",".join(NAMES)
+    lobby.run(engine, "new", everyone)
+    links.run(engine, "today", "1@lid", "off")
+    links.run(engine, "today", "2@lid", "off")
+    refused = lobby.run(engine, "new", everyone.replace("P0", "P0:top"))["reason"]
+    assert "P0 has deregistered" in refused and "P1 has deregistered" in refused and "!register P0, P1" in refused
+    assert "P0 has deregistered" in lobby.run(engine, "next")["reason"]
+    links.run(engine, "today", "2@lid", "on")
+    assert lobby.run(engine, "swap", "p0, peter")["status"] == "balanced"
+    assert "P0 has deregistered" in lobby.run(engine, "swap", "peter, p0")["reason"]
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE links SET today_until = :past"), {"past": datetime.now() - timedelta(minutes=1)})
+    assert lobby.run(engine, "new", everyone)["status"] == "balanced"
+
+
+def test_the_owner_can_register_other_people(engine):
+    link(engine, 1, "P0")
+    link(engine, 7654321, "P1")
+    links.run(engine, "today", "1@lid", "off")
+    assert lobby.run(engine, "register", "p0, @7654321:adc/mid", "7654321@lid") == {"status": "registered", "players": [
+        {"name": "P0", "roles": None}, {"name": "P1", "roles": ["adc", "mid"]}]}
+    assert choices(engine, "p0")["top"] == 0 and choices(engine, "p1") == {"adc": 0, "mid": 1}
+    assert lobby.run(engine, "register", "p1:OFF")["players"] == [{"name": "P1", "roles": []}]
+    assert "P1 has deregistered" in lobby.run(engine, "new", ",".join(NAMES))["reason"]
+    # One mistake and nobody is changed.
+    reason = lobby.run(engine, "register", "p1, p0:carry, nobody")["reason"]
+    assert "p0:carry" in reason and "nobody" in reason
+    assert links.run(engine, "today", "7654321@lid")["status"] == "today_off"
+    assert "Not linked yet: P2" in lobby.run(engine, "register", "p2:mid")["reason"]
+    assert "at least one" in lobby.run(engine, "register", ",")["reason"]
+
+
+def test_the_owner_can_link_someone(engine):
+    assert lobby.run(engine, "register", "@1234567 p2#euw", "1234567@lid") == {"status": "linked_other", "name": "P2#EUW"}
+    assert lobby.run(engine, "register", "p2:mid")["status"] == "registered"
+    assert "already linked" in lobby.run(engine, "register", "@7654321 P2#EUW", "7654321@lid")["reason"]
+    assert "after you type @" in lobby.run(engine, "register", "@7654321 P3#EUW")["reason"]
 
 
 def test_an_evening_ends_at_six():

@@ -55,6 +55,12 @@ function parseRoles(body) {
     return found ? { action: found[1].toLowerCase(), roles: found[2] ?? '' } : null;
 }
 
+/** Read "!register <players>", or null for anything else. Players may be on several lines. */
+function parseRegister(body) {
+    const found = typeof body === 'string' && /^!register(?:\s+([\s\S]+))?$/i.exec(body.trim());
+    return found ? { action: 'register', players: found[1] ?? '' } : null;
+}
+
 /** Read "!lobby <players>", "!lobby next" or "!lobby swap <out>, <in>". Players may be on several lines. */
 function parseLobby(body) {
     const found = typeof body === 'string' && /^!lobby(?:\s+([\s\S]+))?$/i.exec(body.trim());
@@ -345,6 +351,7 @@ _SR only_
 !scrimstats - Your own record in scrims
 !scrimstats all - Everyone's record in scrims
 !lobby - Balanced teams from 10 players _(owner of the bot only)_
+!register - Set up other players for the evening _(owner of the bot only)_
 _To add a scrim, send its .rofl replay here as a document and keep the original file name._
 
 *Your account*
@@ -352,7 +359,7 @@ _Needed once, for your own !scrimstats_
 !link Name#TAG - Link your WhatsApp to your Riot ID
 !unlink - Remove the link
 !roles jungle adc mid - Every role you play, best first _(end with fill for any)_
-!today adc - Only for this evening _(!today off to clear)_
+!today adc - Only for this evening _(!today off if you are not playing, !today on to undo)_
 
 *Other*
 !help - This message`;
@@ -376,6 +383,7 @@ module.exports = {
     parseCommand,
     parseLink,
     parseLobby,
+    parseRegister,
     parseRoles,
     parseTimestamp,
     plural,

@@ -12,11 +12,11 @@ const dotenv = require('dotenv');
 const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
-const { formatHelp, isScrimTypo, parseCommand, parseLink, parseLobby, parseRoles } = require('./format');
+const { formatHelp, isScrimTypo, parseCommand, parseLink, parseLobby, parseRegister, parseRoles } = require('./format');
 const { runScript } = require('./python');
 const { MAX_BYTES, createQueue, importReplay } = require('./replays');
 const {
-    HOW_TO_LINK, HOW_TO_LOBBY, SCRIM_HINT, formatImport, formatLink, formatLobby, formatReceived,
+    HOW_TO_LINK, HOW_TO_LOBBY, HOW_TO_REGISTER, SCRIM_HINT, formatImport, formatLink, formatLobby, formatReceived, formatRegister,
 } = require('./scrim_format');
 const {
     isIgnoredChat, mentions, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
@@ -206,16 +206,16 @@ async function taggedIds(sock, message) {
     }));
 }
 
-/** Answer !lobby. */
+/** Answer !lobby and !register. */
 async function handleLobby(sock, message, { action, players }) {
     if (!message.key.fromMe) {
-        return 'Only the owner of the bot can make lobbies.';
+        return `Only the owner of the bot can ${action === 'register' ? 'register other players' : 'make lobbies'}.`;
     }
     if (action === 'next') {
         return formatLobby(await runScript('lobby.py', ['next']));
     }
     if (!players) {
-        return HOW_TO_LOBBY;
+        return action === 'register' ? HOW_TO_REGISTER : HOW_TO_LOBBY;
     }
     let typed = players;
     const tagged = await taggedIds(sock, message);
@@ -223,7 +223,8 @@ async function handleLobby(sock, message, { action, players }) {
     for (const { jid, lid } of tagged) {
         typed = typed.replaceAll(`@${jid.split('@')[0]}`, `@${lid.split('@')[0]}`);
     }
-    return formatLobby(await runScript('lobby.py', [action, typed, ...tagged.map(({ lid }) => lid)]));
+    const result = await runScript('lobby.py', [action, typed, ...tagged.map(({ lid }) => lid)]);
+    return action === 'register' ? formatRegister(result) : formatLobby(result);
 }
 
 /**
@@ -245,19 +246,20 @@ async function handleMessage(sock, message) {
     const command = parseCommand(body);
     const link = parseLink(body);
     const roles = parseRoles(body);
-    const lobby = parseLobby(body);
+    const lobby = parseLobby(body) ?? parseRegister(body);
     const typo = isScrimTypo(body);
     if (!command && !link && !roles && !lobby && !typo) {
         return; // Ordinary conversation. Say nothing.
     }
 
     const userId = message.key.participant || (message.key.fromMe ? 'me' : 'unknown');
-    if (!limiter.allow(userId)) {
+    // The owner sets up a scrim with many commands in a row.
+    if (!message.key.fromMe && !limiter.allow(userId)) {
         console.warn(`Rate limited: ${userId}`);
         return; // Silently, so a flood is not amplified into a reply per message.
     }
 
-    const name = command ?? (link && `!${link.action}`) ?? (roles && `!${roles.action}`) ?? (lobby && '!lobby') ?? 'unknown scrim command';
+    const name = command ?? (link && `!${link.action}`) ?? (roles && `!${roles.action}`) ?? (lobby && (lobby.action === 'register' ? '!register' : '!lobby')) ?? 'unknown scrim command';
     console.log(`${name} from ${userId}`);
     const reply = (text) => sock.sendMessage(GROUP_ID, {
         // Shows "@123456" as that person's name. Only !lobby answers with tags.

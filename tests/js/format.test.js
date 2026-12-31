@@ -24,6 +24,7 @@ const {
     parseCommand,
     parseLink,
     parseLobby,
+    parseRegister,
     parseRoles,
     parseTimestamp,
     updatedLine,
@@ -351,8 +352,8 @@ test('formatFeeders only clears everyone while the data is fresh', () => {
 test('formatHelp lists the scrim commands in their own section', () => {
     const sections = Object.fromEntries(formatHelp().split('\n\n').slice(1)
         .map((section) => [section.split('\n')[0], section.match(/^!\w+( all| top)?/gm)]));
-    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrims top', '!scrimstats', '!scrimstats all', '!lobby']);
-    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES.filter((name) => !/^!scrims (?!top)/.test(name)), '!link', '!lobby', '!roles', '!today', '!unlink'].sort());
+    assert.deepStrictEqual(sections['*Scrims*'], ['!scrims', '!scrims top', '!scrimstats', '!scrimstats all', '!lobby', '!register']);
+    assert.deepStrictEqual(Object.values(sections).flat().sort(), [...COMMAND_NAMES.filter((name) => !/^!scrims (?!top)/.test(name)), '!link', '!lobby', '!register', '!roles', '!today', '!unlink'].sort());
 });
 
 test('parseLink reads the Riot ID as typed, spaces included', () => {
@@ -402,5 +403,13 @@ test('parseRoles reads !roles and !today as typed', () => {
     assert.deepStrictEqual(parseRoles(' !TODAY off'), { action: 'today', roles: 'off' });
     for (const body of ['!rolesmid', 'scrims !today?', '!todays', null]) {
         assert.strictEqual(parseRoles(body), null, String(body));
+    }
+});
+
+test('parseRegister reads players over several lines', () => {
+    assert.deepStrictEqual(parseRegister('!Register endar:adc,\njosh'), { action: 'register', players: 'endar:adc,\njosh' });
+    assert.deepStrictEqual(parseRegister('!register'), { action: 'register', players: '' });
+    for (const body of ['!registered', 'please !register me', null]) {
+        assert.strictEqual(parseRegister(body), null, String(body));
     }
 });

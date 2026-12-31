@@ -1,8 +1,11 @@
-"""Balanced teams for the bot's !lobby. Only the bot's owner can use it; bot.js checks.
+"""Balanced teams for the bot's !lobby, and !register to set up players for it.
+
+Only the bot's owner can use them; bot.js checks.
 
     python lobby.py new <names and tags> [tagged WhatsApp ids]
     python lobby.py next                                 the next best teams for the last lobby
     python lobby.py swap <out, in> [tagged WhatsApp ids]  replace one person and balance again
+    python lobby.py register <names and tags> [tagged WhatsApp ids]
 
 Names are separated by commas or new lines, and "josh:mid/top" sets roles for this
 lobby only. A tag is "@" and digits, as WhatsApp sends it. stdout is exactly one JSON object. Logs go to stderr.
@@ -18,6 +21,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import text
 
 import config
+import links
 from balancer import GUESS, MAX_CHANCE, ROLES as ROLE_ORDER, NoLineup, balance
 from links import parse_roles
 from logger_config import setup_logger
@@ -41,7 +45,7 @@ def load_people(db_connection: object, scrims: List[dict]) -> Dict[str, dict]:
     def add(name: str, tag: str, puuid: str = None) -> dict:
         return people.setdefault(riot_id(name, tag), {
             "key": riot_id(name, tag), "name": name, "puuid": puuid, "games": Counter(),
-            "whatsapp_id": None, "roles": None})
+            "whatsapp_id": None, "roles": None, "out": False})
 
     by_puuid: Dict[str, dict] = {}
     for scrim in scrims:  # Newest first, so people keep their newest name.
@@ -52,15 +56,16 @@ def load_people(db_connection: object, scrims: List[dict]) -> Dict[str, dict]:
                 by_puuid[player["puuid"]]["games"][ROLES[player["position"]]] += 1
 
     with db_connection.connect() as connection:
-        links = connection.execute(text("""
+        linked = connection.execute(text("""
             SELECT whatsapp_id, riot_name, riot_tag, scrim_puuid,
-                   CASE WHEN today_until > :now THEN today_roles ELSE roles END AS roles
+                   CASE WHEN today_until > :now THEN today_roles ELSE roles END AS roles,
+                   today_until > :now AND today_roles = '{}' AS out
             FROM public.links
         """), {"now": datetime.now()}).mappings().all()
         sheet = connection.execute(text("SELECT summ_id, player_tag FROM public.players")).all()
-    for link in links:
+    for link in linked:
         person = by_puuid.get(link["scrim_puuid"]) or add(link["riot_name"], link["riot_tag"])
-        person.update({field: link[field] for field in ("whatsapp_id", "roles")})
+        person.update({field: link[field] for field in ("whatsapp_id", "roles", "out")})
     for row in sheet:
         add(row.summ_id, row.player_tag)
     return people
@@ -80,15 +85,18 @@ def find_by_name(typed: str, people: Dict[str, dict]) -> List[dict]:
     return []
 
 
-def read_names(typed: str, tagged: List[str], people: Dict[str, dict]) -> Dict[str, Optional[List[str]]]:
-    """Everyone in the message by Riot ID, with the roles typed after them. Reports every problem at once."""
+def read_names(typed: str, tagged: List[str], people: Dict[str, dict], words: tuple = ()) -> Dict[str, Optional[List[str]]]:
+    """Everyone in the message by Riot ID, with the roles typed after them. Reports every problem at once.
+
+    `words` are accepted in place of roles.
+    """
     by_number = {whatsapp_id.split("@")[0]: whatsapp_id for whatsapp_id in tagged}
     linked = {person["whatsapp_id"]: person for person in people.values() if person["whatsapp_id"]}
     chosen: Dict[str, Optional[List[str]]] = {}
     problems = []
     for token in re.split(r"[,;\n]|(@\d{5,}(?:\s*:\s*[a-zA-Z/]+)?)", typed):
         token, _, typed_roles = (part.strip() for part in (token or "").partition(":"))
-        roles = parse_roles(typed_roles) if typed_roles else None
+        roles = [typed_roles.lower()] if typed_roles.lower() in words else parse_roles(typed_roles) if typed_roles else None
         if typed_roles and not roles:
             problems.append(f"I don't know the role in \"{token}:{typed_roles}\". Write it like josh:mid or josh:mid/top.")
         whatsapp_id = by_number.get(token[1:]) if token.startswith("@") else None
@@ -96,7 +104,7 @@ def read_names(typed: str, tagged: List[str], people: Dict[str, dict]) -> Dict[s
         for name in [token] if whatsapp_id else filter(None, map(str.strip, token.split("@"))):
             if whatsapp_id:
                 found = [linked[whatsapp_id]] if whatsapp_id in linked else []
-                unknown = f"{token} has not used !link yet. Type their League name instead."
+                unknown = f"{token} is not linked yet. Send !register {token} TheirName#TAG first, or type their League name."
             else:
                 found = find_by_name(name, people)
                 unknown = f"I don't know \"{name}\"."
@@ -159,6 +167,13 @@ def make_options(chosen: Dict[str, Optional[List[str]]], people: Dict[str, dict]
     } for option in options]
 
 
+def check_playing(keys: List[str], people: Dict[str, dict]) -> None:
+    out = [people[key]["name"] for key in keys if key in people and people[key]["out"]]
+    if out:
+        raise RejectedLobby("\n".join(f"{name} has deregistered from scrims this evening." for name in out)
+                            + f"\nPick someone else, or bring them back with !register {', '.join(out)}")
+
+
 def last_lobby(db_connection: object) -> dict:
     with db_connection.connect() as connection:
         row = connection.execute(text(
@@ -176,6 +191,7 @@ def new_lobby(db_connection: object, typed: str, *tagged: str) -> dict:
 
 def save_lobby(db_connection: object, chosen: Dict[str, Optional[List[str]]], people: Dict[str, dict],
                scrims: List[dict]) -> dict:
+    check_playing(list(chosen), people)
     if len(chosen) != 10:
         raise RejectedLobby(f"A lobby needs 10 players and I count {len(chosen)}: "
                             + ", ".join(people[key]["name"] for key in chosen))
@@ -202,6 +218,7 @@ def next_option(db_connection: object) -> dict:
     shown = lobby["shown"] + 1
     if shown >= len(lobby["options"]):
         raise RejectedLobby("Those were all the good options. Send !lobby again to start over.")
+    check_playing([player["key"] for player in lobby["players"]], load_people(db_connection, fetch_scrims(db_connection)))
     with db_connection.begin() as connection:
         connection.execute(text("UPDATE public.lobbies SET shown = :shown WHERE id = :id"),
                            {"shown": shown, "id": lobby["id"]})
@@ -223,7 +240,33 @@ def swap(db_connection: object, typed: str, *tagged: str) -> dict:
                                       for key, roles in playing.items()}, people, scrims)
 
 
-ACTIONS = {"new": new_lobby, "next": next_option, "swap": swap}
+def register(db_connection: object, typed: str, *tagged: str) -> dict:
+    """Do !link or !today for other people."""
+    linking = re.fullmatch(r"@(\d{5,})\s+([^,\n]+#[^,\n]+)", typed.strip())
+    if linking:
+        whatsapp_id = next((tag for tag in tagged if tag.split("@")[0] == linking[1]), None)
+        if not whatsapp_id:
+            raise RejectedLobby("Pick the person from the list WhatsApp shows after you type @.")
+        result = links.run(db_connection, "link", whatsapp_id, linking[2])
+        return {**result, "status": "linked_other"} if result["status"] == "linked" else result
+
+    people = load_people(db_connection, fetch_scrims(db_connection))
+    chosen = read_names(typed, list(tagged), people, words=("off",))
+    unlinked = [people[key]["name"] for key in chosen if not people[key]["whatsapp_id"]]
+    if unlinked:
+        raise RejectedLobby(f"Not linked yet: {', '.join(unlinked)}. Tag them with their Riot ID first, "
+                            "for example: !register @Endar Endar#EUW")
+    if not chosen:
+        raise RejectedLobby("Name at least one player, for example: !register endar:adc/mid")
+    evening = {key: [] if roles == ["off"] else roles for key, roles in chosen.items()}
+    with db_connection.begin() as connection:
+        for key, roles in evening.items():
+            links.save_today(connection, people[key]["whatsapp_id"], roles)
+    return {"status": "registered", "players": [{"name": people[key]["name"], "roles": roles}
+                                                for key, roles in evening.items()]}
+
+
+ACTIONS = {"new": new_lobby, "next": next_option, "swap": swap, "register": register}
 
 
 def run(db_connection: object, action: str, *arguments: str) -> dict:
