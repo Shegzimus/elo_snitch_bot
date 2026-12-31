@@ -12,14 +12,14 @@ const dotenv = require('dotenv');
 const path = require('path');
 
 const { createRateLimiter, runCommand } = require('./commands');
-const { formatHelp, isScrimTypo, parseCommand, parseLink } = require('./format');
+const { formatHelp, isScrimTypo, parseCommand, parseLink, parseLobby, parseRoles } = require('./format');
 const { runScript } = require('./python');
 const { MAX_BYTES, createQueue, importReplay } = require('./replays');
 const {
-    HOW_TO_LINK, SCRIM_HINT, formatImport, formatLink, formatReceived,
+    HOW_TO_LINK, HOW_TO_LOBBY, SCRIM_HINT, formatImport, formatLink, formatLobby, formatReceived,
 } = require('./scrim_format');
 const {
-    isIgnoredChat, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
+    isIgnoredChat, mentions, messageText, reconnectDelay, replayDocument, senderId, withoutMessageSecrets,
 } = require('./whatsapp');
 
 // Paths resolve from this file, not the CWD, so the bot can start from anywhere.
@@ -190,6 +190,42 @@ async function handleLink(message, sender, { action, riotId }) {
     return formatLink(await runScript('links.py', action === 'link' ? [action, sender, riotId] : [action, sender]));
 }
 
+/** Answer !roles and !today. */
+async function handleRoles(sender, { action, roles }) {
+    if (!sender) {
+        return 'WhatsApp did not say who you are, so I cannot do that. Try again from your phone.';
+    }
+    return formatLink(await runScript('links.py', [action, sender, roles]));
+}
+
+/** The tagged accounts as "@lid". Links are stored under those, but a tag can arrive as a phone number. */
+async function taggedIds(sock, message) {
+    return Promise.all(mentions(message).map(async (jid) => {
+        const lid = /@lid$/.test(jid) ? jid : await sock.signalRepository.lidMapping.getLIDForPN(jid);
+        return { jid, lid: lid?.replace(/:\d+(?=@)/, '') ?? jid };
+    }));
+}
+
+/** Answer !lobby. */
+async function handleLobby(sock, message, { action, players }) {
+    if (!message.key.fromMe) {
+        return 'Only the owner of the bot can make lobbies.';
+    }
+    if (action === 'next') {
+        return formatLobby(await runScript('lobby.py', ['next']));
+    }
+    if (!players) {
+        return HOW_TO_LOBBY;
+    }
+    let typed = players;
+    const tagged = await taggedIds(sock, message);
+    // The text names people by the same number as the tag.
+    for (const { jid, lid } of tagged) {
+        typed = typed.replaceAll(`@${jid.split('@')[0]}`, `@${lid.split('@')[0]}`);
+    }
+    return formatLobby(await runScript('lobby.py', [action, typed, ...tagged.map(({ lid }) => lid)]));
+}
+
 /**
  * Answer a message if it is a command in the configured group. Commands typed
  * from the linked account itself count too, which is how you test your own bot.
@@ -208,8 +244,10 @@ async function handleMessage(sock, message) {
     const body = messageText(message);
     const command = parseCommand(body);
     const link = parseLink(body);
+    const roles = parseRoles(body);
+    const lobby = parseLobby(body);
     const typo = isScrimTypo(body);
-    if (!command && !link && !typo) {
+    if (!command && !link && !roles && !lobby && !typo) {
         return; // Ordinary conversation. Say nothing.
     }
 
@@ -219,14 +257,21 @@ async function handleMessage(sock, message) {
         return; // Silently, so a flood is not amplified into a reply per message.
     }
 
-    const name = command ?? (link ? `!${link.action}` : 'unknown scrim command');
+    const name = command ?? (link && `!${link.action}`) ?? (roles && `!${roles.action}`) ?? (lobby && '!lobby') ?? 'unknown scrim command';
     console.log(`${name} from ${userId}`);
-    const reply = (text) => sock.sendMessage(GROUP_ID, { text }, { quoted: message });
+    const reply = (text) => sock.sendMessage(GROUP_ID, {
+        // Shows "@123456" as that person's name. Only !lobby answers with tags.
+        text, mentions: [...text.matchAll(/@(\d{5,})/g)].map(([, number]) => `${number}@lid`),
+    }, { quoted: message });
     try {
         const sender = senderId(message, sock.user?.lid);
         let report = SCRIM_HINT;
         if (link) {
             report = await handleLink(message, sender, link);
+        } else if (roles) {
+            report = await handleRoles(sender, roles);
+        } else if (lobby) {
+            report = await handleLobby(sock, message, lobby);
         } else if (command) {
             report = await runCommand(command, { sender });
         }
@@ -235,7 +280,7 @@ async function handleMessage(sock, message) {
         }
     } catch (error) {
         console.error(`${name} failed:`, error);
-        await reply(link ? 'Could not do that right now. Try again shortly.'
+        await reply(link || roles || lobby ? 'Could not do that right now. Try again shortly.'
             : 'Could not read the ELO data. Try again shortly.');
     }
 }

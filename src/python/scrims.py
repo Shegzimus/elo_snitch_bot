@@ -256,7 +256,7 @@ def fetch_scrims(db_connection: object) -> List[dict]:
         scrims = [dict(row) for row in connection.execute(text(
             "SELECT match_id, duration_seconds, winner, teams, uploaded_at FROM public.scrims")).mappings()]
         players = [dict(row) for row in connection.execute(text("""
-            SELECT match_id, puuid, riot_name, team, won, champion, kills, deaths, assists,
+            SELECT match_id, puuid, riot_name, riot_tag, team, won, champion, kills, deaths, assists,
                    cs, damage, damage_share, seconds_dead,
                    raw_stats->>'TEAM_POSITION' AS position,
                    (raw_stats->>'GOLD_EARNED')::int AS gold,

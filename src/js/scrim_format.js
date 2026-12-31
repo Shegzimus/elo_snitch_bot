@@ -128,10 +128,15 @@ function formatOwnScrimStats(data, now = new Date(), sender = null) {
         `*CS:* ${player.cs_per_minute.toFixed(1)} per minute\n${updatedLine(data.timestamp, now)}`;
 }
 
-/** The answer to !link and !unlink, given the result links.py printed. */
+/** The answer to !link, !unlink, !roles and !today, given the result links.py printed. */
 function formatLink(result) {
     if (result.status === 'linked') {
         return `Your WhatsApp is now linked to ${result.name}. Send !scrimstats to see your scrims performance.`;
+    }
+    if (result.status === 'roles') {
+        const usual = result.roles ? `Roles for ${result.name}: ${result.roles.join(', ')}.`
+            : `${result.name} has no usual roles yet. Set them with !roles, best first, for example: !roles jungle adc mid`;
+        return result.today ? `This evening ${result.name} plays: ${result.today.join(', ')}.\n${usual}` : usual;
     }
     if (result.status === 'unlinked') {
         return `${result.name} is no longer linked.`;
@@ -139,8 +144,33 @@ function formatLink(result) {
     return result.reason;
 }
 
+const HOW_TO_LOBBY = 'Send !lobby followed by the 10 players, as tags or names with commas between them. For example:\n' +
+    '!lobby @Endar @Shegz\nchibz, josh:mid, riley:support/adc, ...\n\n' +
+    '!lobby next - The next best teams\n!lobby swap endar, k4t - Replace one player';
+
+const LANES = { top: 'Top', jungle: 'Jungle', mid: 'Mid', adc: 'ADC', support: 'Support' };
+const CHOICES = ['', ' _(2nd choice)_', ' _(3rd choice)_', ' _(4th choice)_', ' _(5th choice)_', ' _(not seen there yet)_'];
+
+/** The answer to !lobby, given the result lobby.py printed. */
+function formatLobby(result) {
+    if (result.status !== 'balanced') {
+        return result.reason;
+    }
+    const { lobby } = result;
+    const player = ({ name, choice }) => `${name}${CHOICES[choice]}`;
+    const lanes = lobby.lanes.map(({ role, blue, red }) => `*${LANES[role]}:* ${player(blue)} vs ${player(red)}\n`);
+    const first = lobby.lanes.flatMap(({ blue, red }) => [blue, red]).filter(({ choice }) => choice === 0).length;
+    const note = (names, text) => (names.length > 0 ? `_${text}: ${names.join(', ')}_\n` : '');
+    return `*${lobby.even ? 'BALANCED LOBBY' : 'MOST EVEN LOBBY I FOUND'}* - Blue ${lobby.blue_chance}% : Red ${100 - lobby.blue_chance}%\n` +
+        `_Blue vs Red_\n\n${lanes.join('')}\n${first} of 10 on their first choice\n` +
+        (lobby.guessed.length === 10 ? '_All roles are guessed from scrims. Set yours with !roles_\n'
+            : note(lobby.guessed, 'Roles guessed from scrims')) +
+        note(lobby.no_roles, 'No roles known, so placed anywhere') +
+        note(lobby.no_rank, 'No rank, so rated from the group average and scrims');
+}
+
 const SCRIM_HINT = 'I don\'t know that one. Try !scrims, !scrims top (or jungle, mid, adc, support), !scrimstats or !scrimstats all.';
 
 module.exports = {
-    HOW_TO_LINK, SCRIM_HINT, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
+    HOW_TO_LINK, HOW_TO_LOBBY, SCRIM_HINT, formatLobby, ROLE_TITLES, formatScrimRole, formatLink, formatOwnScrimStats, formatImport, formatReceived, formatScoreboard, formatScrims, formatScrimStats,
 };

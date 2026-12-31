@@ -1,15 +1,20 @@
-"""Connects WhatsApp accounts to League accounts, for the bot's !link and !unlink.
+"""Connects WhatsApp accounts to League accounts, for the bot's !link and !unlink,
+and keeps the roles from !roles and !today.
 
     python links.py link <whatsapp id> <Name#TAG>
     python links.py unlink <whatsapp id>
     python links.py unlink-account <Name#TAG>     (the bot's owner only; bot.js checks)
+    python links.py roles <whatsapp id> [<roles, best first>]
+    python links.py today <whatsapp id> [<roles, best first> | off]
 
 stdout is exactly one JSON object saying what happened. Logs go to stderr.
 """
 
 import json
+import re
 import sys
-from typing import Optional, Tuple
+from datetime import datetime, timedelta
+from typing import List, Optional, Tuple
 
 import requests
 from sqlalchemy import text
@@ -17,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 
 import config
 from logger_config import setup_logger
-from scrims import clean_name, write_snapshot
+from scrims import ROLES, clean_name, write_snapshot
 
 logger = setup_logger(__name__, 'links.log')
 
@@ -122,7 +127,60 @@ def unlink_account(db_connection: object, riot_id: str) -> dict:
     return {"status": "unlinked", "name": f"{row.riot_name}#{row.riot_tag}"}
 
 
-ACTIONS = {"link": link, "unlink": unlink, "unlink-account": unlink_account}
+ROLE_NAMES = {**{role: role for role in (*ROLES.values(), "fill")},
+              "jg": "jungle", "jgl": "jungle", "middle": "mid", "bot": "adc", "bottom": "adc", "sup": "support", "supp": "support"}
+# An evening of scrims ends at this hour of the next morning.
+DAY_ENDS: int = 6
+
+
+def parse_roles(typed: str) -> Optional[List[str]]:
+    """"Jg, ADC fill" -> ["jungle", "adc", "fill"], or None if it is not a list of different roles."""
+    chosen = [ROLE_NAMES.get(word) for word in re.split(r"[\s,/]+", typed.lower().strip())]
+    if None in chosen or len(set(chosen)) != len(chosen) or "fill" in chosen[:-1]:
+        return None
+    return chosen
+
+
+def evening_end(now: datetime) -> datetime:
+    end = now.replace(hour=DAY_ENDS, minute=0, second=0, microsecond=0)
+    return end if now < end else end + timedelta(days=1)
+
+
+def set_roles(db_connection: object, whatsapp_id: str, typed: str, today: bool) -> dict:
+    """Save the roles typed after !roles or !today. Without any, only show what is saved."""
+    clear = today and typed.strip().lower() == "off"
+    chosen = parse_roles(typed) if typed and not clear else None
+    if typed and not chosen and not clear:
+        raise RejectedLink("Send the roles you will play, best first, for example: "
+                           f"!{'today adc' if today else 'roles jungle adc mid'}\n"
+                           "The roles are top, jungle, mid, adc and support. End with fill if you play anything else too.")
+    now = datetime.now()
+    with db_connection.begin() as connection:
+        if typed and today:
+            connection.execute(text("""
+                UPDATE public.links SET today_roles = :roles, today_until = :until WHERE whatsapp_id = :whatsapp_id
+            """), {"roles": chosen, "until": evening_end(now) if chosen else None, "whatsapp_id": whatsapp_id})
+        elif typed:
+            connection.execute(text("UPDATE public.links SET roles = :roles WHERE whatsapp_id = :whatsapp_id"),
+                               {"roles": chosen, "whatsapp_id": whatsapp_id})
+        row = connection.execute(text("""
+            SELECT riot_name, roles, CASE WHEN today_until > :now THEN today_roles END AS today
+            FROM public.links WHERE whatsapp_id = :whatsapp_id
+        """), {"whatsapp_id": whatsapp_id, "now": now}).first()
+    if not row:
+        raise RejectedLink("I need to know your League account first. Send !link YourName#EUW, then try again.")
+    return {"status": "roles", "name": row.riot_name, "roles": row.roles, "today": row.today}
+
+
+def roles(db_connection: object, whatsapp_id: str, typed: str = "") -> dict:
+    return set_roles(db_connection, whatsapp_id, typed, today=False)
+
+
+def today(db_connection: object, whatsapp_id: str, typed: str = "") -> dict:
+    return set_roles(db_connection, whatsapp_id, typed, today=True)
+
+
+ACTIONS = {"link": link, "unlink": unlink, "unlink-account": unlink_account, "roles": roles, "today": today}
 
 
 def run(db_connection: object, action: str, *arguments: str) -> dict:
