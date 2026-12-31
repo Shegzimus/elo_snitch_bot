@@ -124,6 +124,8 @@ docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/004_create_scrims.sql
 docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
   -v ON_ERROR_STOP=1 < sql/migrations/005_create_links.sql
+docker exec -i <postgres-container> psql -U root -d snitch_bot_db \
+  -v ON_ERROR_STOP=1 < sql/migrations/007_add_match_stats.sql
 ```
 5. Start the WhatsApp bot (from the repo root) — see [WhatsApp Bot](#whatsapp-bot)
    for the first-run QR pairing:
@@ -313,6 +315,7 @@ psql "$NEON_URL" -f sql/migrations/002_normalize_and_merge_players.sql
 psql "$NEON_URL" -f sql/migrations/003_create_matches.sql
 psql "$NEON_URL" -f sql/migrations/004_create_scrims.sql
 psql "$NEON_URL" -f sql/migrations/005_create_links.sql
+psql "$NEON_URL" -f sql/migrations/007_add_match_stats.sql
 ```
 
 Then create the app and its volume. The volume must be in

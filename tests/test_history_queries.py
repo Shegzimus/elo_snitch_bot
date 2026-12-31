@@ -20,7 +20,7 @@ URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 NOW = datetime(2026, 8, 9, 12, 0, 0)
-MATCHES_SQL = Path(__file__).parents[1] / "sql/migrations/003_create_matches.sql"
+MIGRATIONS = Path(__file__).parents[1] / "sql/migrations"
 
 
 @pytest.fixture
@@ -32,7 +32,8 @@ def engine():
         connection.execute(text("""CREATE TABLE elo_history (timestamp TIMESTAMP, player_key INT,
             queue_type TEXT, tier TEXT, rank TEXT, league_points INT, wins INT, losses INT)"""))
         connection.execute(text("INSERT INTO players VALUES (1, 'one', 'p1'), (2, 'two', 'p2')"))
-        connection.execute(text(MATCHES_SQL.read_text()))
+        for name in ("003_create_matches.sql", "007_add_match_stats.sql", "007_add_match_stats.sql"):  # Re-runnable.
+            connection.execute(text((MIGRATIONS / name).read_text()))
     yield engine
     engine.dispose()
 
@@ -123,7 +124,7 @@ def test_season_reset_ends_a_streak(engine):
 def stored_game(hours_ago, player=1, match_id="m1"):
     return {"match_id": match_id, "player_key": player, "queue_type": "RANKED_SOLO_5x5", "champion": "Lux",
             "kills": 0, "deaths": 5, "assists": 0, "won": False, "duration_seconds": 1500,
-            "ended_at": NOW - timedelta(hours=hours_ago)}
+            "ended_at": NOW - timedelta(hours=hours_ago), "role": "mid", "stats": {"cs": 180} if player == 1 else None}
 
 
 def due(engine):
@@ -154,3 +155,5 @@ def test_saving_a_game_twice_keeps_one_row(engine):
     save_games(engine, [])
     assert sorted(row["summ_id"] for row in fetch_games(engine, NOW - timedelta(hours=24))) == ["one", "two"]
     assert fetch_games(engine, NOW) == []
+    assert {row["summ_id"]: row["stats"] for row in fetch_games(engine, NOW - timedelta(hours=24))} == {
+        "one": {"cs": 180}, "two": None}

@@ -17,6 +17,7 @@ from sqlalchemy import text
 import config
 from elo_check import create_session_with_retries
 from elo_tracker import QUEUE_TYPES, get_current_date_time
+from grades import riot_stats
 from logger_config import setup_logger
 
 logger = setup_logger(__name__, 'match_history.log')
@@ -90,12 +91,12 @@ def save_games(db_connection: object, games: List[dict]) -> None:
         connection.execute(text("""
             INSERT INTO public.matches
                 (match_id, player_key, queue_type, champion, kills, deaths, assists,
-                 won, duration_seconds, ended_at)
+                 won, duration_seconds, ended_at, role, stats)
             VALUES
                 (:match_id, :player_key, :queue_type, :champion, :kills, :deaths, :assists,
-                 :won, :duration_seconds, :ended_at)
+                 :won, :duration_seconds, :ended_at, :role, CAST(:stats AS JSONB))
             ON CONFLICT DO NOTHING
-        """), games)
+        """), [{**game, "stats": json.dumps(game["stats"]) if game["stats"] else None} for game in games])
 
 
 def riot_get(session: requests.Session, path: str, params: Optional[dict] = None) -> Optional[object]:
@@ -122,6 +123,8 @@ def parse_game(match_id: str, match: dict, player: dict) -> Optional[dict]:
     stats = next((p for p in info["participants"] if p["puuid"] == player["puuid"]), None)
     if queue_type is None or stats is None or stats["gameEndedInEarlySurrender"]:
         return None
+    # Kept for the lobby balancer; a game without them still counts for !feeders.
+    graded = riot_stats(info, stats)
     return {
         "match_id": match_id,
         "player_key": player["id"],
@@ -133,6 +136,8 @@ def parse_game(match_id: str, match: dict, player: dict) -> Optional[dict]:
         "won": stats["win"],
         "duration_seconds": info["gameDuration"],
         "ended_at": datetime.fromtimestamp(info["gameEndTimestamp"] / 1000),
+        "role": graded["role"] if graded else None,
+        "stats": graded,
     }
 
 
